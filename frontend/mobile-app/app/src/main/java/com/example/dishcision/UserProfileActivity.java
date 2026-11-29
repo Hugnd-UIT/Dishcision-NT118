@@ -57,6 +57,7 @@ public class UserProfileActivity extends AppCompatActivity {
     private LinearLayout layoutBadgesRow;
     private TextView tvRoleBadge;
     private TextView tvLocationBadge;
+    private TextView tvRatingBadge;
     private TextView tvBio;
 
     private LinearLayout btnFollow;
@@ -159,6 +160,7 @@ public class UserProfileActivity extends AppCompatActivity {
         layoutBadgesRow = findViewById(R.id.layoutBadgesRow);
         tvRoleBadge = findViewById(R.id.tvRoleBadge);
         tvLocationBadge = findViewById(R.id.tvLocationBadge);
+        tvRatingBadge = findViewById(R.id.tvRatingBadge);
         tvBio = findViewById(R.id.tvBio);
 
         btnFollow = findViewById(R.id.btnFollow);
@@ -207,6 +209,23 @@ public class UserProfileActivity extends AppCompatActivity {
         if (!reviews) tvEmptyUserReviews.setVisibility(View.GONE);
         if (reviews && !reviewsLoaded) loadStoreReviews();
         else if (reviews) tvEmptyUserReviews.setVisibility(containerUserReviews.getChildCount() == 0 ? View.VISIBLE : View.GONE);
+    }
+
+    private void loadRatingBadge() {
+        ApiClient.getApiService().getStoreDetail(ApiClient.getAuthHeader(this), targetUserId)
+                .enqueue(new Callback<StoreDetailResponse>() {
+                    @Override
+                    public void onResponse(@NonNull Call<StoreDetailResponse> call, @NonNull Response<StoreDetailResponse> response) {
+                        if (isFinishing() || isDestroyed() || tvRatingBadge == null) return;
+                        if (!response.isSuccessful() || response.body() == null || response.body().data == null
+                                || response.body().data.rating <= 0) return;
+                        tvRatingBadge.setText(String.format(java.util.Locale.US, "%.1f ⭐", response.body().data.rating));
+                        tvRatingBadge.setVisibility(View.VISIBLE);
+                    }
+
+                    @Override
+                    public void onFailure(@NonNull Call<StoreDetailResponse> call, @NonNull Throwable t) { }
+                });
     }
 
     private void loadStoreReviews() {
@@ -396,6 +415,9 @@ public class UserProfileActivity extends AppCompatActivity {
         if (imgVerifiedBadge != null) {
             imgVerifiedBadge.setVisibility(user.isVerified || isAdmin ? View.VISIBLE : View.GONE);
         }
+
+        if (isRestaurant) loadRatingBadge();
+        else if (tvRatingBadge != null) tvRatingBadge.setVisibility(View.GONE);
 
         boolean showRole = isRestaurant || isAdmin;
         if (tvRoleBadge != null) {
