@@ -9,6 +9,7 @@ import android.os.Bundle;
 import android.provider.OpenableColumns;
 import android.view.Gravity;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.widget.CheckBox;
 import android.widget.EditText;
@@ -356,15 +357,92 @@ public class CreateStoryActivity extends AppCompatActivity {
             Toast.makeText(this, "Cần ít nhất 2 ảnh để chọn bố cục", Toast.LENGTH_SHORT).show();
             return;
         }
+        final float d = getResources().getDisplayMetrics().density;
+        final com.google.android.material.bottomsheet.BottomSheetDialog sheet =
+                new com.google.android.material.bottomsheet.BottomSheetDialog(this);
+
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding((int) (20 * d), (int) (18 * d), (int) (20 * d), (int) (28 * d));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(0xFF1C1C1E);
+        bg.setCornerRadii(new float[]{20 * d, 20 * d, 20 * d, 20 * d, 0, 0, 0, 0});
+        box.setBackground(bg);
+
+        TextView title = new TextView(this);
+        title.setText("Bố cục ghép ảnh");
+        title.setTextColor(0xFFFFFFFF);
+        title.setTextSize(17);
+        title.setTypeface(null, android.graphics.Typeface.BOLD);
+        box.addView(title);
+
+        HorizontalScrollView hs = new HorizontalScrollView(this);
+        hs.setHorizontalScrollBarEnabled(false);
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setPadding(0, (int) (16 * d), 0, 0);
+        hs.addView(row);
+        box.addView(hs);
+
         String[] names = StoryCanvasView.layoutNames(n);
-        final String[] items = new String[names.length + 1];
-        System.arraycopy(names, 0, items, 0, names.length);
-        items[names.length] = "Tự do (kéo thả)";
-        new androidx.appcompat.app.AlertDialog.Builder(this)
-                .setTitle("Bố cục ghép ảnh")
-                .setItems(items, (dlg, which) -> imgStoryPreview.applyLayout(
-                        which == items.length - 1 ? null : StoryCanvasView.layoutCells(n, which)))
-                .show();
+        for (int i = 0; i <= names.length; i++) {
+            final boolean free = i == names.length;
+            final int opt = i;
+            LinearLayout tile = new LinearLayout(this);
+            tile.setOrientation(LinearLayout.VERTICAL);
+            tile.setGravity(Gravity.CENTER_HORIZONTAL);
+            LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams((int) (84 * d), ViewGroup.LayoutParams.WRAP_CONTENT);
+            tlp.setMarginEnd((int) (12 * d));
+            tile.setLayoutParams(tlp);
+            tile.addView(new LayoutPreview(this, free ? null : StoryCanvasView.layoutCells(n, opt)),
+                    new LinearLayout.LayoutParams((int) (54 * d), (int) (96 * d)));
+            TextView label = new TextView(this);
+            label.setText(free ? "Tự do" : names[i]);
+            label.setTextColor(0xFFE0E0E0);
+            label.setTextSize(12);
+            label.setGravity(Gravity.CENTER);
+            label.setPadding(0, (int) (8 * d), 0, 0);
+            tile.addView(label);
+            tile.setOnClickListener(v -> {
+                imgStoryPreview.applyLayout(free ? null : StoryCanvasView.layoutCells(n, opt));
+                sheet.dismiss();
+            });
+            row.addView(tile);
+        }
+        sheet.setContentView(box);
+        sheet.show();
+    }
+
+    /** Hình thu nhỏ của một bố cục: các ô bo góc trong khung 9:16; cells == null là "Tự do" (khung nét đứt). */
+    private static class LayoutPreview extends View {
+        private final float[][] cells;
+        private final android.graphics.Paint fill = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        private final android.graphics.Paint line = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+
+        LayoutPreview(android.content.Context c, float[][] cells) {
+            super(c);
+            this.cells = cells;
+            float d = c.getResources().getDisplayMetrics().density;
+            fill.setColor(0xFF48484A);
+            line.setStyle(android.graphics.Paint.Style.STROKE);
+            line.setStrokeWidth(1.5f * d);
+            line.setColor(0xFF8E8E93);
+            if (cells == null) line.setPathEffect(new android.graphics.DashPathEffect(new float[]{6 * d, 4 * d}, 0));
+        }
+
+        @Override
+        protected void onDraw(android.graphics.Canvas canvas) {
+            float d = getResources().getDisplayMetrics().density;
+            float w = getWidth(), h = getHeight(), gap = 2 * d, r = 6 * d;
+            if (cells == null) {
+                canvas.drawRoundRect(new android.graphics.RectF(gap, gap, w - gap, h - gap), r, r, line);
+                return;
+            }
+            for (float[] c : cells) {
+                android.graphics.RectF rc = new android.graphics.RectF(c[0] * w + gap, c[1] * h + gap, c[2] * w - gap, c[3] * h - gap);
+                canvas.drawRoundRect(rc, r, r, fill);
+            }
+        }
     }
 
     // ---------- vẽ tay ----------
