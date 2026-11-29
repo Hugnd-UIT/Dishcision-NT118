@@ -13,6 +13,9 @@ public class ChatMessagesResponse {
     @SerializedName("data")
     public List<MessageItem> data;
 
+    @SerializedName("partnerTyping")
+    public boolean partnerTyping;
+
     public static class MessageItem {
         @SerializedName("messageId")
         public int messageId;

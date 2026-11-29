@@ -11,6 +11,7 @@ import {
   getChats,
   getMessages,
   sendMessage,
+  setTyping,
 } from '../controllers/social.controller';
 import { authenticate } from '../middlewares/auth.middleware';
 import { asyncHandler } from '../utils/http';
@@ -33,6 +34,7 @@ router.delete('/posts/:postId/save', authenticate, asyncHandler(unsavePost));
 // Direct Messages / Chats
 router.get('/chats', authenticate, asyncHandler(getChats));
 router.get('/chats/:recipientId/messages', authenticate, asyncHandler(getMessages));
+router.post('/chats/:recipientId/typing', authenticate, asyncHandler(setTyping));
 router.post('/chats/:recipientId/messages', authenticate, validate(sendMessageSchema), asyncHandler(sendMessage));
 
 export default router;

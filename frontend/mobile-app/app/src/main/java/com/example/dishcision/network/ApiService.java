@@ -460,6 +460,12 @@ public interface ApiService {
             @Query("limit") Integer limit
     );
 
+    @POST("chats/{recipientId}/typing")
+    Call<okhttp3.ResponseBody> sendTyping(
+            @Header("Authorization") String authHeader,
+            @Path("recipientId") int recipientId
+    );
+
     @POST("chats/{recipientId}/messages")
     Call<SendChatMessageResponse> sendChatMessage(
             @Header("Authorization") String authHeader,

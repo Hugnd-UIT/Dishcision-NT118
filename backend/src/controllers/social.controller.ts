@@ -483,7 +483,23 @@ export async function getMessages(req: AuthRequest, res: Response): Promise<void
     data: { isRead: true },
   });
 
-  paginatedResponse(res, messages.map(formatMessage), { page, limit, total });
+  const partnerTyping = Date.now() - (typingAt.get(`${recipientId}:${userId}`) ?? 0) < TYPING_TTL_MS;
+  paginatedResponse(res, messages.map(formatMessage), { page, limit, total }, 'Successful', { partnerTyping });
+}
+
+// ── POST /chats/:recipientId/typing ───────
+// shortcut: lưu trong RAM của 1 process, đổi sang Redis nếu chạy nhiều instance
+const TYPING_TTL_MS = 4000;
+const typingAt = new Map<string, number>();
+
+export async function setTyping(req: AuthRequest, res: Response): Promise<void> {
+  const recipientId = parsePositiveInt(req.params.recipientId);
+  if (!recipientId) {
+    errorResponse(res, 'Invalid recipient ID', 400);
+    return;
+  }
+  typingAt.set(`${req.user!.userId}:${recipientId}`, Date.now());
+  successResponse(res, null);
 }
 
 // ── POST /chats/:recipientId/messages ─────

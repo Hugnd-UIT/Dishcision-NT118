@@ -104,6 +104,9 @@ public class ChatActivity extends AppCompatActivity {
     private int pendingScrollToMessageId = 0;
     private boolean isUploadingImage = false;
     private boolean isSending = false;
+    private LinearLayout layoutTyping;
+    private final List<android.animation.ObjectAnimator> typingAnims = new ArrayList<>();
+    private long lastTypingSentAt = 0;
 
     private ActivityResultLauncher<String> imagePickerLauncher;
     private ActivityResultLauncher<Uri> cameraLauncher;
@@ -228,6 +231,8 @@ public class ChatActivity extends AppCompatActivity {
 
         btnCamera = findViewById(R.id.btnCamera);
         edtChatMessage = findViewById(R.id.edtChatMessage);
+        layoutTyping = findViewById(R.id.layoutTyping);
+        buildTypingBubble();
         btnQuickEmoji = findViewById(R.id.btnQuickEmoji);
         btnSendMessage = findViewById(R.id.btnSendMessage);
 
@@ -365,6 +370,13 @@ public class ChatActivity extends AppCompatActivity {
             edtChatMessage.setOnClickListener(v -> {
                 if (mediaPanel != null) mediaPanel.hide();
             });
+            edtChatMessage.addTextChangedListener(new android.text.TextWatcher() {
+                @Override public void beforeTextChanged(CharSequence s, int st, int c, int a) {}
+                @Override public void onTextChanged(CharSequence s, int st, int b, int c) {}
+                @Override public void afterTextChanged(android.text.Editable s) {
+                    notifyTyping(s.length() > 0);
+                }
+            });
         }
 
         if (btnQuickEmoji != null) {
@@ -386,6 +398,54 @@ public class ChatActivity extends AppCompatActivity {
         }
     }
 
+    /** Báo backend mình đang gõ; throttle 2.5s (backend giữ trạng thái 4s). */
+    private void notifyTyping(boolean hasText) {
+        long now = System.currentTimeMillis();
+        if (!hasText || now - lastTypingSentAt < 2500) return;
+        String auth = ApiClient.getAuthHeader(this);
+        if (auth.isEmpty() || targetUserId <= 0) return;
+        lastTypingSentAt = now;
+        ApiClient.getApiService().sendTyping(auth, targetUserId).enqueue(new Callback<okhttp3.ResponseBody>() {
+            @Override public void onResponse(@NonNull Call<okhttp3.ResponseBody> c, @NonNull Response<okhttp3.ResponseBody> r) {}
+            @Override public void onFailure(@NonNull Call<okhttp3.ResponseBody> c, @NonNull Throwable t) {}
+        });
+    }
+
+    private void buildTypingBubble() {
+        if (layoutTyping == null) return;
+        float d = getResources().getDisplayMetrics().density;
+        GradientDrawable bubble = new GradientDrawable();
+        bubble.setColor(0xFFF1F2F4);
+        bubble.setCornerRadius(18 * d);
+        layoutTyping.setBackground(bubble);
+        for (int i = 0; i < 3; i++) {
+            View dot = new View(this);
+            GradientDrawable g = new GradientDrawable();
+            g.setShape(GradientDrawable.OVAL);
+            g.setColor(0xFF9CA3AF);
+            dot.setBackground(g);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams((int) (7 * d), (int) (7 * d));
+            lp.setMargins((int) (3 * d), 0, (int) (3 * d), 0);
+            layoutTyping.addView(dot, lp);
+            android.animation.ObjectAnimator a = android.animation.ObjectAnimator.ofFloat(dot, View.ALPHA, 0.25f, 1f, 0.25f);
+            a.setDuration(900);
+            a.setStartDelay(i * 150L);
+            a.setRepeatCount(android.animation.ValueAnimator.INFINITE);
+            typingAnims.add(a);
+        }
+    }
+
+    private void setPartnerTyping(boolean typing) {
+        if (layoutTyping == null) return;
+        boolean wasShown = layoutTyping.getVisibility() == View.VISIBLE;
+        if (typing == wasShown) return;
+        layoutTyping.setVisibility(typing ? View.VISIBLE : View.GONE);
+        for (android.animation.ObjectAnimator a : typingAnims) {
+            if (typing) a.start(); else a.cancel();
+        }
+        if (typing) scrollToBottom();
+    }
+
     private void fetchMessages(boolean silent) {
         String auth = ApiClient.getAuthHeader(this);
         if (auth.isEmpty()) return;
@@ -399,6 +459,7 @@ public class ChatActivity extends AppCompatActivity {
                 if (isFinishing() || isDestroyed()) return;
                 if (progressChat != null) progressChat.setVisibility(View.GONE);
                 if (response.isSuccessful() && response.body() != null && response.body().data != null) {
+                    setPartnerTyping(response.body().partnerTyping);
                     List<ChatMessagesResponse.MessageItem> list = new ArrayList<>(response.body().data);
                     Collections.reverse(list);
                     if (silent) {
