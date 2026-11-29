@@ -92,7 +92,7 @@
             android:layout_height="wrap_content"
             android:layout_centerVertical="true"
             android:layout_marginStart="10dp"
-            android:layout_toStartOf="@id/btnCloseStory"
+            android:layout_toStartOf="@id/layoutHeaderActions"
             android:layout_toEndOf="@id/containerStoryAvatar"
             android:orientation="vertical">
 
@@ -118,24 +118,57 @@
                 android:textSize="12sp" />
         </LinearLayout>
 
-        <ImageView
-            android:id="@+id/btnCloseStory"
-            android:layout_width="24dp"
-            android:layout_height="24dp"
+        <LinearLayout
+            android:id="@+id/layoutHeaderActions"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
             android:layout_alignParentEnd="true"
             android:layout_centerVertical="true"
-            android:clickable="true"
-            android:contentDescription="@string/app_name"
-            android:focusable="true"
-            android:src="@drawable/ic_close"
-            app:tint="@color/white" />
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/btnStoryPause"
+                android:layout_width="36dp"
+                android:layout_height="36dp"
+                android:clickable="true"
+                android:contentDescription="Dừng story"
+                android:focusable="true"
+                android:gravity="center"
+                android:text="||"
+                android:textStyle="bold"
+                android:textColor="@color/white"
+                android:textSize="18sp" />
+
+            <ImageView
+                android:id="@+id/btnStoryMore"
+                android:layout_width="36dp"
+                android:layout_height="36dp"
+                android:clickable="true"
+                android:contentDescription="Tùy chọn"
+                android:focusable="true"
+                android:padding="6dp"
+                android:src="@drawable/ic_more_vert"
+                app:tint="@color/white" />
+
+            <ImageView
+                android:id="@+id/btnCloseStory"
+                android:layout_width="36dp"
+                android:layout_height="36dp"
+                android:clickable="true"
+                android:contentDescription="@string/app_name"
+                android:focusable="true"
+                android:padding="6dp"
+                android:src="@drawable/ic_close"
+                app:tint="@color/white" />
+        </LinearLayout>
     </RelativeLayout>
 
     <LinearLayout
         android:id="@+id/layoutStoryBottom"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_above="@id/layoutReplyBar"
+        android:layout_above="@id/layoutReactions"
         android:layout_marginHorizontal="20dp"
         android:layout_marginBottom="16dp"
         android:orientation="vertical">
@@ -180,6 +213,15 @@
             android:textColor="@color/white"
             android:textSize="15sp" />
     </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/layoutReactions"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_above="@id/layoutReplyBar"
+        android:gravity="center"
+        android:orientation="horizontal"
+        android:paddingBottom="10dp" />
 
     <LinearLayout
         android:id="@+id/layoutReplyBar"

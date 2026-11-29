@@ -8,6 +8,7 @@ import android.view.inputmethod.EditorInfo;
 import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -65,6 +66,19 @@ public class StoryActivity extends AppCompatActivity {
     private int currentLoggedInUserId = -1;
     private boolean isSendingReply = false;
 
+    private static final long STORY_DURATION_MS = 5000;
+    private static final String[] REACTIONS = {"❤️", "😂", "😮", "😢", "🔥", "👍"};
+    private static final String PREFS = "DishcisionPrefs";
+    private static final String PREF_MUTED_USERS = "muted_story_users";
+    private static final String PREF_FIT = "story_fit_image";
+    private TextView btnStoryPause;
+    private View btnStoryMore;
+    private LinearLayout layoutReactions;
+    private android.animation.ValueAnimator progressAnimator;
+    private boolean userPaused = false;
+    private boolean holdPaused = false;
+    private int dialogsOpen = 0;
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -116,6 +130,148 @@ public class StoryActivity extends AppCompatActivity {
         btnPrevStory = findViewById(R.id.btnPrevStory);
         btnNextStory = findViewById(R.id.btnNextStory);
         progressSegments = findViewById(R.id.progressSegments);
+        btnStoryPause = findViewById(R.id.btnStoryPause);
+        btnStoryMore = findViewById(R.id.btnStoryMore);
+        layoutReactions = findViewById(R.id.layoutReactions);
+        applyImageFit();
+        buildReactions();
+    }
+
+    private void applyImageFit() {
+        boolean fit = getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean(PREF_FIT, false);
+        if (imgStoryPhoto != null) {
+            imgStoryPhoto.setScaleType(fit ? ImageView.ScaleType.FIT_CENTER : ImageView.ScaleType.CENTER_CROP);
+        }
+    }
+
+    private void buildReactions() {
+        if (layoutReactions == null) return;
+        float d = getResources().getDisplayMetrics().density;
+        for (String emoji : REACTIONS) {
+            TextView t = new TextView(this);
+            t.setText(emoji);
+            t.setTextSize(26);
+            t.setGravity(android.view.Gravity.CENTER);
+            t.setPadding((int) (8 * d), (int) (4 * d), (int) (8 * d), (int) (4 * d));
+            t.setOnClickListener(v -> sendStoryReplyText(emoji, null));
+            layoutReactions.addView(t);
+        }
+    }
+
+    // ── Timer 5s/story, giữ ngón tay hoặc nút ⏸ để dừng ──
+    private void startProgress() {
+        if (progressAnimator != null) progressAnimator.cancel();
+        for (int i = 0; i < segmentViews.size(); i++) {
+            ((ProgressBar) segmentViews.get(i)).setProgress(i < currentStoryIndex ? 1000 : 0);
+        }
+        if (currentStoryIndex >= segmentViews.size()) return;
+        final ProgressBar cur = (ProgressBar) segmentViews.get(currentStoryIndex);
+        progressAnimator = android.animation.ValueAnimator.ofInt(0, 1000);
+        progressAnimator.setDuration(STORY_DURATION_MS);
+        progressAnimator.setInterpolator(new android.view.animation.LinearInterpolator());
+        progressAnimator.addUpdateListener(a -> cur.setProgress((int) a.getAnimatedValue()));
+        progressAnimator.addListener(new android.animation.AnimatorListenerAdapter() {
+            private boolean cancelled;
+            @Override public void onAnimationCancel(android.animation.Animator a) { cancelled = true; }
+            @Override public void onAnimationEnd(android.animation.Animator a) {
+                if (cancelled || isFinishing() || isDestroyed()) return;
+                goNextStory();
+            }
+        });
+        progressAnimator.start();
+        syncPause();
+    }
+
+    private void syncPause() {
+        if (progressAnimator == null) return;
+        boolean shouldPause = userPaused || holdPaused || dialogsOpen > 0;
+        if (shouldPause && progressAnimator.isRunning() && !progressAnimator.isPaused()) progressAnimator.pause();
+        else if (!shouldPause && progressAnimator.isPaused()) progressAnimator.resume();
+        if (btnStoryPause != null) btnStoryPause.setText(userPaused ? "►" : "||");
+    }
+
+    private void goNextStory() {
+        if (currentStoryIndex < stories.size() - 1) {
+            currentStoryIndex++;
+            updateStoryView();
+        } else {
+            finish();
+        }
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        dialogsOpen++;
+        syncPause();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (dialogsOpen > 0) dialogsOpen--;
+        syncPause();
+    }
+
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
+        if (progressAnimator != null) progressAnimator.cancel();
+    }
+
+    private java.util.Set<String> mutedUsers() {
+        return new java.util.HashSet<>(getSharedPreferences(PREFS, MODE_PRIVATE)
+                .getStringSet(PREF_MUTED_USERS, new java.util.HashSet<>()));
+    }
+
+    private void showOptionsMenu() {
+        if (stories.isEmpty()) return;
+        final StoryModel story = stories.get(currentStoryIndex);
+        final boolean own = currentLoggedInUserId > 0 && story.userId == currentLoggedInUserId;
+        final String name = !TextUtils.isEmpty(story.userFullName) ? story.userFullName : story.username;
+        final boolean fit = getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean(PREF_FIT, false);
+
+        List<String> labels = new ArrayList<>();
+        List<Runnable> actions = new ArrayList<>();
+        labels.add("Sao chép liên kết ảnh");
+        actions.add(() -> {
+            String link = ApiClient.normalizeMediaUrl(story.mediaUrl);
+            android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+            if (cm != null && !TextUtils.isEmpty(link)) {
+                cm.setPrimaryClip(android.content.ClipData.newPlainText("story", link));
+                Toast.makeText(this, "Đã sao chép liên kết", Toast.LENGTH_SHORT).show();
+            }
+        });
+        labels.add(fit ? "Hiển thị ảnh: lấp đầy khung" : "Hiển thị ảnh: vừa khung (không cắt)");
+        actions.add(() -> {
+            getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean(PREF_FIT, !fit).apply();
+            applyImageFit();
+        });
+        if (!own) {
+            labels.add("Tắt tin của " + name);
+            actions.add(() -> {
+                java.util.Set<String> set = mutedUsers();
+                set.add(String.valueOf(story.userId));
+                getSharedPreferences(PREFS, MODE_PRIVATE).edit().putStringSet(PREF_MUTED_USERS, set).apply();
+                Toast.makeText(this, "Đã tắt tin của " + name, Toast.LENGTH_SHORT).show();
+                finish();
+            });
+            labels.add("Báo cáo story");
+            actions.add(() -> {
+                Intent i = new Intent(this, ReportContentActivity.class);
+                i.putExtra("REPORTED_USER_ID", story.userId);
+                i.putExtra("TARGET_TITLE", "Story của " + name);
+                i.putExtra("TARGET_EXCERPT", story.caption);
+                startActivity(i);
+            });
+        }
+
+        dialogsOpen++;
+        syncPause();
+        new androidx.appcompat.app.AlertDialog.Builder(this)
+                .setItems(labels.toArray(new String[0]), (d, which) -> actions.get(which).run())
+                .setOnDismissListener(d -> { dialogsOpen--; syncPause(); })
+                .show();
     }
 
     private void loadStories() {
@@ -141,6 +297,15 @@ public class StoryActivity extends AppCompatActivity {
 
                 stories.clear();
                 stories.addAll(response.body().data);
+                if (filterUserId <= 0) {
+                    java.util.Set<String> muted = mutedUsers();
+                    stories.removeIf(s -> muted.contains(String.valueOf(s.userId)));
+                    if (stories.isEmpty()) {
+                        Toast.makeText(StoryActivity.this, "Chưa có story nào để hiển thị", Toast.LENGTH_SHORT).show();
+                        finish();
+                        return;
+                    }
+                }
                 currentStoryIndex = 0;
                 if (targetStoryId > 0) {
                     for (int i = 0; i < stories.size(); i++) {
@@ -172,11 +337,14 @@ public class StoryActivity extends AppCompatActivity {
         int count = stories.size();
         int marginPx = (int) (4 * getResources().getDisplayMetrics().density);
         for (int i = 0; i < count; i++) {
-            View seg = new View(this);
+            ProgressBar seg = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+            seg.setMax(1000);
+            seg.setIndeterminate(false);
+            seg.setProgressTintList(android.content.res.ColorStateList.valueOf(0xFFFFFFFF));
+            seg.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(0x66FFFFFF));
             LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f);
             if (i > 0) params.setMarginStart(marginPx);
             seg.setLayoutParams(params);
-            seg.setBackgroundColor(0x66FFFFFF);
             progressSegments.addView(seg);
             segmentViews.add(seg);
         }
@@ -229,9 +397,8 @@ public class StoryActivity extends AppCompatActivity {
             edtReply.setHint("Nhắn tin cho " + displayName + "...");
         }
 
-        for (int i = 0; i < segmentViews.size(); i++) {
-            segmentViews.get(i).setBackgroundColor(currentStoryIndex >= i ? 0xFFFFFFFF : 0x66FFFFFF);
-        }
+        if (layoutReactions != null) layoutReactions.setVisibility(isOwnStory ? View.GONE : View.VISIBLE);
+        startProgress();
     }
 
     private void setupListeners() {
@@ -270,14 +437,29 @@ public class StoryActivity extends AppCompatActivity {
                     finish();
                     return;
                 }
-                if (currentStoryIndex < stories.size() - 1) {
-                    currentStoryIndex++;
-                    updateStoryView();
-                } else {
-                    finish();
-                }
+                goNextStory();
             });
         }
+
+        // Giữ ngón tay trên ảnh = dừng, thả ra = chạy tiếp
+        View.OnLongClickListener hold = v -> { holdPaused = true; syncPause(); return true; };
+        View.OnTouchListener release = (v, e) -> {
+            int a = e.getActionMasked();
+            if ((a == android.view.MotionEvent.ACTION_UP || a == android.view.MotionEvent.ACTION_CANCEL) && holdPaused) {
+                holdPaused = false;
+                syncPause();
+            }
+            return false;
+        };
+        for (View v : new View[]{btnPrevStory, btnNextStory}) {
+            if (v == null) continue;
+            v.setOnLongClickListener(hold);
+            v.setOnTouchListener(release);
+        }
+        if (btnStoryPause != null) {
+            btnStoryPause.setOnClickListener(v -> { userPaused = !userPaused; syncPause(); });
+        }
+        if (btnStoryMore != null) btnStoryMore.setOnClickListener(v -> showOptionsMenu());
 
         if (btnStoryShare != null) {
             btnStoryShare.setOnClickListener(v -> shareCurrentStory());
@@ -349,6 +531,9 @@ public class StoryActivity extends AppCompatActivity {
             edtPopupReply.post(() -> edtPopupReply.requestFocus());
         }
 
+        dialogsOpen++;
+        syncPause();
+        dialog.setOnDismissListener(d -> { dialogsOpen--; syncPause(); });
         dialog.show();
     }
 
