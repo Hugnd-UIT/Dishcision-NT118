@@ -308,6 +308,12 @@ public class DecideActivity extends AppCompatActivity {
         BottomSheetDialog dialog = new BottomSheetDialog(this);
         View dialogView = getLayoutInflater().inflate(R.layout.layout_dialog_ai_suggest, null);
         dialog.setContentView(dialogView);
+        // Mở full chiều cao + thu theo bàn phím để cuộn xem hết kết quả
+        if (dialog.getWindow() != null) {
+            dialog.getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        }
+        dialog.getBehavior().setSkipCollapsed(true);
+        dialog.getBehavior().setState(com.google.android.material.bottomsheet.BottomSheetBehavior.STATE_EXPANDED);
 
         ImageView btnCloseAiDialog = dialogView.findViewById(R.id.btnCloseAiDialog);
         EditText edtAiCraving = dialogView.findViewById(R.id.edtAiCraving);
@@ -382,6 +388,9 @@ public class DecideActivity extends AppCompatActivity {
                     promptText = "Gợi ý món ăn ngon hôm nay";
                 }
 
+                android.view.inputmethod.InputMethodManager imm =
+                        (android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+                if (imm != null) imm.hideSoftInputFromWindow(dialogView.getWindowToken(), 0);
                 if (pbAiLoading != null) pbAiLoading.setVisibility(View.VISIBLE);
                 if (tvBtnCallGemini != null) tvBtnCallGemini.setText("Đang suy nghĩ...");
                 btnCallGemini.setEnabled(false);
@@ -436,6 +445,8 @@ public class DecideActivity extends AppCompatActivity {
                             Toast.makeText(DecideActivity.this, "AI chưa trả về gợi ý phù hợp. Vui lòng thử mô tả khác!", Toast.LENGTH_SHORT).show();
                         } else {
                             if (containerAiResults != null) containerAiResults.setVisibility(View.VISIBLE);
+                            ((androidx.core.widget.NestedScrollView) dialogView).post(
+                                    () -> ((androidx.core.widget.NestedScrollView) dialogView).fullScroll(View.FOCUS_DOWN));
                             Toast.makeText(DecideActivity.this, "Đã gợi ý " + aiSuggestedDishes.size() + " món ngon!", Toast.LENGTH_SHORT).show();
                         }
                     }
