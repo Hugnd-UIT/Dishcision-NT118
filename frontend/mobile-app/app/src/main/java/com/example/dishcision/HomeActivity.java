@@ -37,6 +37,7 @@ import com.example.dishcision.network.ApiClient;
 import com.example.dishcision.network.AuthHelper;
 import com.example.dishcision.network.CurrentUserBinder;
 import com.example.dishcision.network.FeedPostsResponse;
+import com.example.dishcision.network.FollowingRestaurantsResponse;
 import com.example.dishcision.network.NotificationResponse;
 
 import java.util.ArrayList;
@@ -73,6 +74,8 @@ public class HomeActivity extends AppCompatActivity {
 
     private final List<FeedPostsResponse.PostItem> allPosts = new ArrayList<>();
     private ActivityResultLauncher<Intent> postFormLauncher;
+    private ActivityResultLauncher<Intent> createStoryLauncher;
+    private LinearLayout layoutHomeStories;
     private boolean skipFirstResumeFetch = true;
     private int feedRequestSeq = 0;
     private boolean needsNetworkRetry = false;
@@ -110,11 +113,49 @@ public class HomeActivity extends AppCompatActivity {
                 }
         );
 
+        createStoryLauncher = registerForActivityResult(
+                new ActivityResultContracts.StartActivityForResult(),
+                result -> {
+                    if (result.getResultCode() == RESULT_OK) fetchStories();
+                }
+        );
+
         initViews();
         setupListeners();
         CurrentUserBinder.bind(this, imgSidebarAvatar, tvSidebarUserName, tvSidebarUserHandle, imgSidebarVerified);
+        renderStories(new ArrayList<>()); // hiện ngay ô "Thêm story", story người khác tải sau
+        fetchStories();
         fetchFeedFromBackend();
         fetchUnreadNotificationDot();
+    }
+
+    private void renderStories(List<FollowingRestaurantsResponse.StoryItem> stories) {
+        if (layoutHomeStories == null) return;
+        StoryTrayHelper.render(this, layoutHomeStories, stories, () -> {
+            if (ApiClient.getAuthHeader(this).isEmpty()) {
+                Toast.makeText(this, "Vui lòng đăng nhập để đăng story", Toast.LENGTH_SHORT).show();
+            } else {
+                createStoryLauncher.launch(new Intent(this, CreateStoryActivity.class));
+            }
+        });
+    }
+
+    private void fetchStories() {
+        String authHeader = ApiClient.getAuthHeader(this);
+        if (authHeader.isEmpty()) return;
+        ApiClient.getApiService().getFollowingRestaurants(authHeader).enqueue(new Callback<FollowingRestaurantsResponse>() {
+            @Override
+            public void onResponse(@NonNull Call<FollowingRestaurantsResponse> call, @NonNull Response<FollowingRestaurantsResponse> response) {
+                if (isFinishing() || isDestroyed()) return;
+                if (response.isSuccessful() && response.body() != null && response.body().getData() != null
+                        && response.body().getData().stories != null) {
+                    renderStories(response.body().getData().stories);
+                }
+            }
+
+            @Override
+            public void onFailure(@NonNull Call<FollowingRestaurantsResponse> call, @NonNull Throwable t) {}
+        });
     }
 
     @Override
@@ -171,6 +212,7 @@ public class HomeActivity extends AppCompatActivity {
         swipeRefreshFeed = findViewById(R.id.swipeRefreshFeed);
         scrollFeed = findViewById(R.id.scrollFeed);
         feedContainer = findViewById(R.id.feedContainer);
+        layoutHomeStories = findViewById(R.id.layoutHomeStories);
         tvEmptyFeed = findViewById(R.id.tvEmptyFeed);
 
         menuForYou = findViewById(R.id.menuForYou);
@@ -296,6 +338,7 @@ public class HomeActivity extends AppCompatActivity {
             swipeRefreshFeed.setRefreshing(true);
         }
         CurrentUserBinder.bind(this, imgSidebarAvatar, tvSidebarUserName, tvSidebarUserHandle, imgSidebarVerified);
+        fetchStories();
         fetchFeedFromBackend();
         fetchUnreadNotificationDot();
     }

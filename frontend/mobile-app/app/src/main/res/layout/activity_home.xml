@@ -171,6 +171,22 @@
                     android:paddingTop="12dp"
                     android:paddingBottom="24dp">
 
+                    <!-- Hàng story nằm ngang đầu bảng tin (kiểu Facebook/Instagram) -->
+                    <HorizontalScrollView
+                        android:id="@+id/scrollHomeStories"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginBottom="14dp"
+                        android:overScrollMode="never"
+                        android:scrollbars="none">
+
+                        <LinearLayout
+                            android:id="@+id/layoutHomeStories"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:orientation="horizontal" />
+                    </HorizontalScrollView>
+
                     <LinearLayout
                         android:id="@+id/feedContainer"
                         android:layout_width="match_parent"
