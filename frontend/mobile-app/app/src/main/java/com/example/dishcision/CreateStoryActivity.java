@@ -2,15 +2,20 @@ package com.example.dishcision;
 
 import android.database.Cursor;
 import android.graphics.Bitmap;
+import android.graphics.Canvas;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Bundle;
 import android.provider.OpenableColumns;
 import android.view.Gravity;
 import android.view.View;
+import android.view.WindowManager;
+import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.GridLayout;
 import android.widget.HorizontalScrollView;
+import android.widget.ScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.RelativeLayout;
@@ -46,7 +51,7 @@ import retrofit2.Call;
 import retrofit2.Callback;
 import retrofit2.Response;
 
-/** Tạo story kiểu Instagram: toàn màn hình, khung 9:16, kẹp/kéo ảnh, chú thích đè lên ảnh. */
+/** Tạo story kiểu Instagram/Messenger: khung 9:16, nhiều ảnh, chữ, nhãn dán, vẽ tay, bố cục ghép, xoay/kẹp/kéo. */
 public class CreateStoryActivity extends AppCompatActivity {
 
     private ImageView btnBack;
@@ -65,15 +70,21 @@ public class CreateStoryActivity extends AppCompatActivity {
     private static final int MAX_STORY_IMAGES = 5;
     private static final int OUT_W = 1080, OUT_H = 1920;
     private ActivityResultLauncher<String> imagePickerLauncher;
-    private final List<Uri> selectedUris = new ArrayList<>();
-    private final List<float[]> editStates = new ArrayList<>(); // null = chưa chỉnh
-    private final List<String> uploadedUrls = new ArrayList<>();
     private final ExecutorService io = Executors.newSingleThreadExecutor();
-    private int currentIndex = 0;
-    private int loadedIndex = -1;
-    private int loadToken = 0;
-    private int canvasWidthAtEdit = 0;
     private boolean isSubmitting = false;
+
+    private View layoutTools, layoutDrawBar;
+    private LinearLayout layoutBrushColors;
+    private TextView btnDrawSize;
+    private static final int[] PALETTE = {0xFFFFFFFF, 0xFF000000, 0xFFFF3B30, 0xFFFFCC00, 0xFF34C759, 0xFF0A84FF, 0xFFFF2D92};
+    private static final float[] BRUSH_DP = {5f, 10f, 20f};
+    private static final String[] STICKERS = {
+            "🍜", "🍕", "🍔", "🍟", "🍣", "🍰", "☕", "🍹", "🍓", "🍦",
+            "🔥", "❤️", "😍", "😋", "😂", "😎", "🥰", "👍", "🎉", "✨",
+            "⭐", "📍", "💯", "🤤", "😭", "🙌", "💖", "🌶️", "🧋", "🥤"
+    };
+    private int brushColor = PALETTE[0];
+    private int brushSizeIdx = 1;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -111,82 +122,61 @@ public class CreateStoryActivity extends AppCompatActivity {
         btnSelectMusic = findViewById(R.id.btnSelectMusic);
         scrollThumbs = findViewById(R.id.scrollThumbs);
         layoutThumbs = findViewById(R.id.layoutThumbs);
+        layoutTools = findViewById(R.id.layoutTools);
+        layoutDrawBar = findViewById(R.id.layoutDrawBar);
+        layoutBrushColors = findViewById(R.id.layoutBrushColors);
+        btnDrawSize = findViewById(R.id.btnDrawSize);
     }
 
     private void setupImagePicker() {
         imagePickerLauncher = registerForActivityResult(
                 new ActivityResultContracts.GetMultipleContents(),
                 uris -> {
-                    if (uris == null || uris.isEmpty()) return;
-                    saveCurrentEdit();
-                    boolean wasEmpty = selectedUris.isEmpty();
-                    boolean truncated = false;
+                    if (uris == null) return;
+                    // Giải mã lần lượt; mỗi ảnh xong thì thêm thành 1 lớp trong khung
                     for (Uri u : uris) {
-                        if (selectedUris.size() >= MAX_STORY_IMAGES) { truncated = true; break; }
-                        if (selectedUris.contains(u)) continue;
-                        selectedUris.add(u);
-                        editStates.add(null);
+                        io.execute(() -> {
+                            Bitmap bmp = ImageOrientationHelper.decodeSampledAndOrientedBitmap(this, u, 1600);
+                            runOnUiThread(() -> {
+                                if (isFinishing() || isDestroyed()) return;
+                                if (bmp == null) {
+                                    Toast.makeText(this, "Không đọc được ảnh đã chọn", Toast.LENGTH_SHORT).show();
+                                } else if (imgStoryPreview.photoCount() >= MAX_STORY_IMAGES) {
+                                    Toast.makeText(this, "Mỗi story tối đa " + MAX_STORY_IMAGES + " ảnh", Toast.LENGTH_SHORT).show();
+                                } else {
+                                    imgStoryPreview.addPhoto(bmp, u); // chọn lớp mới → listener cập nhật giao diện
+                                }
+                            });
+                        });
                     }
-                    if (truncated) {
-                        Toast.makeText(this, "Mỗi story tối đa " + MAX_STORY_IMAGES + " ảnh", Toast.LENGTH_SHORT).show();
-                    }
-                    if (wasEmpty) currentIndex = 0;
-                    showPhoto(currentIndex);
                 }
         );
     }
 
-    private void saveCurrentEdit() {
-        // loadedIndex: chỉ lưu khi khung đang thật sự hiển thị ảnh currentIndex (tránh ghi nhầm khi ảnh mới chưa tải xong)
-        if (loadedIndex == currentIndex && currentIndex < editStates.size() && imgStoryPreview.isEdited()) {
-            editStates.set(currentIndex, imgStoryPreview.getState());
-            canvasWidthAtEdit = imgStoryPreview.getWidth();
-        }
-    }
-
-    private void showPhoto(int index) {
-        if (index < 0 || index >= selectedUris.size()) return;
-        currentIndex = index;
-        loadedIndex = -1;
-        final int token = ++loadToken;
-        final Uri uri = selectedUris.get(index);
-        final float[] state = editStates.get(index);
-        io.execute(() -> {
-            Bitmap bmp = ImageOrientationHelper.decodeSampledAndOrientedBitmap(this, uri, 1600);
-            runOnUiThread(() -> {
-                if (isFinishing() || isDestroyed() || token != loadToken) return;
-                if (bmp == null) {
-                    Toast.makeText(this, "Không đọc được ảnh đã chọn", Toast.LENGTH_SHORT).show();
-                    return;
-                }
-                imgStoryPreview.setPhoto(bmp, state);
-                loadedIndex = index;
-            });
-        });
-        refreshPhotoUi();
-    }
-
-    /** Cập nhật dải ảnh nhỏ, nhãn đếm và chữ nút chọn ảnh. */
+    /** Cập nhật dải ảnh nhỏ, nhãn gợi ý và chữ nút chọn ảnh. */
     private void refreshPhotoUi() {
-        boolean has = !selectedUris.isEmpty();
-        layoutEmptyPreview.setVisibility(has ? View.GONE : View.VISIBLE);
-        btnPickPhoto.setText(has ? "Thêm ảnh" : "Chọn ảnh");
-        btnPickPhoto.setVisibility(selectedUris.size() >= MAX_STORY_IMAGES ? View.GONE : View.VISIBLE);
-        tvPhotoCounter.setVisibility(selectedUris.size() > 1 ? View.VISIBLE : View.GONE);
-        tvPhotoCounter.setText((currentIndex + 1) + " / " + selectedUris.size());
-        scrollThumbs.setVisibility(selectedUris.size() > 1 ? View.VISIBLE : View.GONE);
+        int photos = imgStoryPreview.photoCount();
+        int selected = imgStoryPreview.selectedIndex();
+        layoutEmptyPreview.setVisibility(photos > 0 ? View.GONE : View.VISIBLE);
+        btnPickPhoto.setText(photos > 0 ? "Thêm ảnh" : "Chọn ảnh");
+        btnPickPhoto.setVisibility(photos >= MAX_STORY_IMAGES ? View.GONE : View.VISIBLE);
+        tvPhotoCounter.setVisibility(imgStoryPreview.layerCount() > 1 ? View.VISIBLE : View.GONE);
+        tvPhotoCounter.setText("Kéo · kẹp để phóng, xoay");
+        scrollThumbs.setVisibility(photos > 1 ? View.VISIBLE : View.GONE);
         layoutThumbs.removeAllViews();
         float d = getResources().getDisplayMetrics().density;
         int size = (int) (56 * d);
-        for (int i = 0; i < selectedUris.size(); i++) {
+        for (int i = 0; i < imgStoryPreview.layerCount(); i++) {
+            if (!imgStoryPreview.isPhotoLayer(i)) continue;
             final int idx = i;
+            final boolean isSel = i == selected;
             FrameLayout cell = new FrameLayout(this);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(size, size);
             lp.setMarginEnd((int) (8 * d));
             cell.setLayoutParams(lp);
             GradientDrawable ring = new GradientDrawable();
             ring.setCornerRadius(10 * d);
-            ring.setStroke((int) (2 * d), i == currentIndex ? 0xFFFF5A36 : 0x33FFFFFF);
+            ring.setStroke((int) (2 * d), isSel ? 0xFFFF5A36 : 0x33FFFFFF);
             cell.setBackground(ring);
             int pad = (int) (3 * d);
             cell.setPadding(pad, pad, pad, pad);
@@ -198,15 +188,13 @@ public class CreateStoryActivity extends AppCompatActivity {
             clip.setCornerRadius(8 * d);
             iv.setBackground(clip);
             cell.addView(iv, new FrameLayout.LayoutParams(-1, -1));
-            ImageOrientationHelper.loadLocalUri(this, iv, selectedUris.get(i), 200);
+            ImageOrientationHelper.loadLocalUri(this, iv, imgStoryPreview.layerUri(i), 200);
 
             cell.setOnClickListener(v -> {
-                if (isSubmitting || idx == currentIndex) return;
-                saveCurrentEdit();
-                showPhoto(idx);
+                if (!isSubmitting) imgStoryPreview.select(idx);
             });
 
-            if (i == currentIndex) {
+            if (isSel) {
                 TextView x = new TextView(this);
                 x.setText("✕");
                 x.setTextColor(0xFFFFFFFF);
@@ -216,30 +204,19 @@ public class CreateStoryActivity extends AppCompatActivity {
                 bg.setShape(GradientDrawable.OVAL);
                 bg.setColor(0xCC000000);
                 x.setBackground(bg);
-                x.setOnClickListener(v -> removePhoto(idx));
+                x.setOnClickListener(v -> {
+                    if (!isSubmitting) imgStoryPreview.removeLayer(idx);
+                });
                 cell.addView(x, new FrameLayout.LayoutParams((int) (20 * d), (int) (20 * d), Gravity.TOP | Gravity.END));
             }
             layoutThumbs.addView(cell);
         }
     }
 
-    private void removePhoto(int idx) {
-        if (isSubmitting) return;
-        selectedUris.remove(idx);
-        editStates.remove(idx);
-        if (selectedUris.isEmpty()) {
-            currentIndex = 0;
-            loadToken++;
-            imgStoryPreview.setPhoto(null, null);
-            refreshPhotoUi();
-        } else {
-            currentIndex = Math.min(idx, selectedUris.size() - 1);
-            showPhoto(currentIndex);
-        }
-    }
-
     private void setupListeners() {
         btnBack.setOnClickListener(v -> finish());
+        imgStoryPreview.setOnSelectListener(i -> refreshPhotoUi());
+        imgStoryPreview.setOnTextTapListener(this::showTextDialog);
 
         View.OnClickListener pickPhotoClick = v -> {
             if (!isSubmitting) {
@@ -250,6 +227,204 @@ public class CreateStoryActivity extends AppCompatActivity {
         layoutEmptyPreview.setOnClickListener(pickPhotoClick);
         btnShareStory.setOnClickListener(v -> publishStory());
         btnSelectMusic.setOnClickListener(v -> showMusicPicker());
+
+        findViewById(R.id.btnToolText).setOnClickListener(v -> { if (needPhoto()) showTextDialog(-1); });
+        findViewById(R.id.btnToolSticker).setOnClickListener(v -> { if (needPhoto()) showStickerDialog(); });
+        findViewById(R.id.btnToolDraw).setOnClickListener(v -> { if (needPhoto()) setDrawMode(true); });
+        findViewById(R.id.btnToolLayout).setOnClickListener(v -> showLayoutDialog());
+        setupDrawBar();
+    }
+
+    private boolean needPhoto() {
+        if (isSubmitting) return false;
+        if (imgStoryPreview.photoCount() == 0) {
+            Toast.makeText(this, "Hãy chọn ảnh trước", Toast.LENGTH_SHORT).show();
+            return false;
+        }
+        return true;
+    }
+
+    // ---------- chữ ----------
+
+    private void showTextDialog(int editIndex) {
+        final boolean editing = editIndex >= 0 && imgStoryPreview.isTextLayer(editIndex);
+        final float d = getResources().getDisplayMetrics().density;
+        final int[] color = {editing ? imgStoryPreview.layerTextColor(editIndex) : PALETTE[0]};
+
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        int p = (int) (20 * d);
+        box.setPadding(p, (int) (8 * d), p, 0);
+
+        final EditText et = new EditText(this);
+        et.setHint("Nhập chữ...");
+        et.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE
+                | android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+        et.setMaxLines(4);
+        if (editing) et.setText(imgStoryPreview.layerText(editIndex));
+        box.addView(et);
+
+        final CheckBox cbBg = new CheckBox(this);
+        cbBg.setText("Nền chữ");
+        cbBg.setChecked(editing && imgStoryPreview.layerTextBg(editIndex));
+
+        HorizontalScrollView hs = new HorizontalScrollView(this);
+        hs.setHorizontalScrollBarEnabled(false);
+        final LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setPadding(0, (int) (10 * d), 0, (int) (4 * d));
+        hs.addView(row);
+        final Runnable refreshDots = () -> {
+            for (int i = 0; i < row.getChildCount(); i++) {
+                GradientDrawable g = (GradientDrawable) row.getChildAt(i).getBackground();
+                boolean on = color[0] == PALETTE[i];
+                g.setStroke((int) ((on ? 3 : 1) * d), on ? 0xFFFF5A36 : 0x66000000);
+            }
+        };
+        for (int c : PALETTE) {
+            View dot = new View(this);
+            GradientDrawable g = new GradientDrawable();
+            g.setShape(GradientDrawable.OVAL);
+            g.setColor(c);
+            dot.setBackground(g);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams((int) (32 * d), (int) (32 * d));
+            lp.setMarginEnd((int) (10 * d));
+            dot.setLayoutParams(lp);
+            dot.setOnClickListener(v -> {
+                color[0] = c;
+                refreshDots.run();
+            });
+            row.addView(dot);
+        }
+        refreshDots.run();
+        box.addView(hs);
+        box.addView(cbBg);
+
+        androidx.appcompat.app.AlertDialog.Builder b = new androidx.appcompat.app.AlertDialog.Builder(this)
+                .setTitle(editing ? "Sửa chữ" : "Thêm chữ")
+                .setView(box)
+                .setPositiveButton("Xong", (dlg, w) -> {
+                    String t = et.getText().toString().trim();
+                    if (t.isEmpty()) return;
+                    if (editing) imgStoryPreview.updateText(editIndex, t, color[0], cbBg.isChecked());
+                    else imgStoryPreview.addText(t, color[0], cbBg.isChecked());
+                })
+                .setNegativeButton("Hủy", null);
+        if (editing) b.setNeutralButton("Xóa", (dlg, w) -> imgStoryPreview.removeLayer(editIndex));
+        androidx.appcompat.app.AlertDialog dialog = b.create();
+        dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE);
+        dialog.show();
+        et.requestFocus();
+    }
+
+    // ---------- nhãn dán ----------
+
+    private void showStickerDialog() {
+        float d = getResources().getDisplayMetrics().density;
+        ScrollView sv = new ScrollView(this);
+        GridLayout grid = new GridLayout(this);
+        grid.setColumnCount(5);
+        int pad = (int) (8 * d);
+        grid.setPadding(pad, pad, pad, pad);
+        sv.addView(grid);
+        final androidx.appcompat.app.AlertDialog dialog = new androidx.appcompat.app.AlertDialog.Builder(this)
+                .setTitle("Chọn nhãn dán")
+                .setView(sv)
+                .setNegativeButton("Đóng", null)
+                .create();
+        for (String s : STICKERS) {
+            TextView tv = new TextView(this);
+            tv.setText(s);
+            tv.setTextSize(30);
+            tv.setGravity(Gravity.CENTER);
+            tv.setPadding(pad, pad, pad, pad);
+            tv.setOnClickListener(v -> {
+                imgStoryPreview.addSticker(s);
+                dialog.dismiss();
+            });
+            grid.addView(tv);
+        }
+        dialog.show();
+    }
+
+    // ---------- bố cục ghép ảnh ----------
+
+    private void showLayoutDialog() {
+        if (isSubmitting) return;
+        final int n = imgStoryPreview.photoCount();
+        if (n < 2) {
+            Toast.makeText(this, "Cần ít nhất 2 ảnh để chọn bố cục", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        String[] names = StoryCanvasView.layoutNames(n);
+        final String[] items = new String[names.length + 1];
+        System.arraycopy(names, 0, items, 0, names.length);
+        items[names.length] = "Tự do (kéo thả)";
+        new androidx.appcompat.app.AlertDialog.Builder(this)
+                .setTitle("Bố cục ghép ảnh")
+                .setItems(items, (dlg, which) -> imgStoryPreview.applyLayout(
+                        which == items.length - 1 ? null : StoryCanvasView.layoutCells(n, which)))
+                .show();
+    }
+
+    // ---------- vẽ tay ----------
+
+    private void setupDrawBar() {
+        float d = getResources().getDisplayMetrics().density;
+        for (int c : PALETTE) {
+            View dot = new View(this);
+            GradientDrawable g = new GradientDrawable();
+            g.setShape(GradientDrawable.OVAL);
+            g.setColor(c);
+            dot.setBackground(g);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams((int) (26 * d), (int) (26 * d));
+            lp.setMarginEnd((int) (8 * d));
+            dot.setLayoutParams(lp);
+            dot.setOnClickListener(v -> {
+                brushColor = c;
+                applyBrush();
+            });
+            layoutBrushColors.addView(dot);
+        }
+        btnDrawSize.setOnClickListener(v -> {
+            brushSizeIdx = (brushSizeIdx + 1) % BRUSH_DP.length;
+            applyBrush();
+        });
+        findViewById(R.id.btnDrawUndo).setOnClickListener(v -> imgStoryPreview.undoStroke());
+        findViewById(R.id.btnDrawDone).setOnClickListener(v -> setDrawMode(false));
+        applyBrush();
+    }
+
+    private void applyBrush() {
+        float d = getResources().getDisplayMetrics().density;
+        imgStoryPreview.setBrush(brushColor, BRUSH_DP[brushSizeIdx]);
+        btnDrawSize.setTextSize(10 + brushSizeIdx * 7);
+        for (int i = 0; i < layoutBrushColors.getChildCount(); i++) {
+            GradientDrawable g = (GradientDrawable) layoutBrushColors.getChildAt(i).getBackground();
+            boolean on = PALETTE[i] == brushColor;
+            g.setStroke((int) ((on ? 3 : 1) * d), on ? 0xFFFF5A36 : 0x88FFFFFF);
+        }
+    }
+
+    /** Vào/ra chế độ vẽ: ẩn các nút khác để vẽ cho thoải mái. */
+    private void setDrawMode(boolean on) {
+        imgStoryPreview.setDrawMode(on);
+        layoutDrawBar.setVisibility(on ? View.VISIBLE : View.GONE);
+        int other = on ? View.GONE : View.VISIBLE;
+        layoutTools.setVisibility(other);
+        edtStoryCaption.setVisibility(other);
+        btnBack.setVisibility(other);
+        btnPickPhoto.setVisibility(on ? View.GONE : (imgStoryPreview.photoCount() >= MAX_STORY_IMAGES ? View.GONE : View.VISIBLE));
+        tvPhotoCounter.setVisibility(on ? View.GONE : (imgStoryPreview.layerCount() > 1 ? View.VISIBLE : View.GONE));
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (layoutDrawBar.getVisibility() == View.VISIBLE) {
+            setDrawMode(false);
+            return;
+        }
+        super.onBackPressed();
     }
 
     private static final String[] SONGS = {
@@ -311,52 +486,64 @@ public class CreateStoryActivity extends AppCompatActivity {
             return;
         }
 
-        if (selectedUris.isEmpty()) {
+        if (imgStoryPreview.photoCount() == 0) {
             Toast.makeText(this, "Vui lòng chọn ảnh cho story", Toast.LENGTH_SHORT).show();
             return;
         }
 
-        saveCurrentEdit();
         String caption = edtStoryCaption.getText().toString().trim();
         if (!selectedMusic.isEmpty()) caption = caption.isEmpty() ? selectedMusic : caption + "\n" + selectedMusic;
-        uploadedUrls.clear();
-        uploadAt(0, authHeader, caption);
+        uploadStory(authHeader, caption);
     }
 
-    private void uploadAt(int index, String authHeader, String caption) {
-        final int total = selectedUris.size();
-        setSubmitting(true, "Đang tải ảnh " + (index + 1) + "/" + total + "...");
-        final Uri targetUri = selectedUris.get(index);
-        final float[] state = editStates.get(index);
+    /** Nhiều ảnh (hoặc ảnh đã chỉnh) được ghép đúng như trong khung 9:16 thành 1 ảnh; 1 ảnh chưa chỉnh gửi nguyên bản. */
+    private void uploadStory(String authHeader, String caption) {
+        setSubmitting(true, "Đang tải ảnh...");
 
-        if (state != null && canvasWidthAtEdit > 0) {
-            // Ảnh đã kẹp/kéo: vẽ lại đúng vùng đang thấy trong khung 9:16 rồi mới tải lên
+        if (imgStoryPreview.isEdited()) {
+            final List<StoryCanvasView.LayerInfo> infos = imgStoryPreview.snapshot();
+            final int viewW = imgStoryPreview.getWidth();
+            final Bitmap strokeLayer = imgStoryPreview.renderStrokes(OUT_W, OUT_H);
             io.execute(() -> {
                 File out = null;
                 try {
-                    Bitmap src = ImageOrientationHelper.decodeSampledAndOrientedBitmap(this, targetUri, 2048);
-                    if (src == null) throw new IllegalStateException("decode");
-                    Bitmap rendered = StoryCanvasView.render(src, state, canvasWidthAtEdit, OUT_W, OUT_H);
+                    Bitmap rendered = Bitmap.createBitmap(OUT_W, OUT_H, Bitmap.Config.ARGB_8888);
+                    Canvas c = new Canvas(rendered);
+                    c.drawColor(0xFF000000);
+                    for (StoryCanvasView.LayerInfo li : infos) {
+                        Bitmap src = li.bmp;
+                        boolean decoded = false;
+                        if (li.uri != null) {
+                            src = ImageOrientationHelper.decodeSampledAndOrientedBitmap(this, li.uri, 2048);
+                            if (src == null) throw new IllegalStateException("decode");
+                            decoded = true;
+                        }
+                        StoryCanvasView.drawLayer(c, src, li.state, li.clip, viewW, OUT_W, OUT_H);
+                        if (decoded) src.recycle();
+                    }
+                    if (strokeLayer != null) c.drawBitmap(strokeLayer, 0, 0, null);
                     out = File.createTempFile("story_edit_", ".jpg", getCacheDir());
                     try (FileOutputStream fos = new FileOutputStream(out)) {
                         rendered.compress(Bitmap.CompressFormat.JPEG, 90, fos);
                     }
+                    rendered.recycle();
                     final File f = out;
                     runOnUiThread(() -> {
                         if (isFinishing() || isDestroyed()) { f.delete(); return; }
-                        uploadFile(f, "image/jpeg", "story.jpg", index, total, authHeader, caption);
+                        uploadFile(f, "image/jpeg", "story.jpg", authHeader, caption);
                     });
                 } catch (Exception | OutOfMemoryError e) {
                     if (out != null) out.delete();
                     runOnUiThread(() -> {
                         setSubmitting(false, "Chia sẻ lên Story của bạn");
-                        Toast.makeText(this, "Không thể xử lý ảnh đã chỉnh", Toast.LENGTH_SHORT).show();
+                        Toast.makeText(this, "Không thể xử lý ảnh", Toast.LENGTH_SHORT).show();
                     });
                 }
             });
             return;
         }
 
+        final Uri targetUri = imgStoryPreview.firstPhotoUri();
         final String displayName = resolveFileName(targetUri);
         ImageOrientationHelper.prepareUploadAsync(
                 this,
@@ -371,7 +558,7 @@ public class CreateStoryActivity extends AppCompatActivity {
                             return;
                         }
                         String fileName = ImageOrientationHelper.ensureExtensionMatchesMime(displayName, prepared.mimeType);
-                        uploadFile(prepared.file, prepared.mimeType, fileName, index, total, authHeader, caption);
+                        uploadFile(prepared.file, prepared.mimeType, fileName, authHeader, caption);
                     }
 
                     @Override
@@ -383,7 +570,7 @@ public class CreateStoryActivity extends AppCompatActivity {
         );
     }
 
-    private void uploadFile(File file, String mime, String fileName, int index, int total, String authHeader, String caption) {
+    private void uploadFile(File file, String mime, String fileName, String authHeader, String caption) {
         RequestBody requestFile = RequestBody.create(MediaType.parse(mime), file);
         MultipartBody.Part filePart = MultipartBody.Part.createFormData("file", fileName, requestFile);
 
@@ -396,18 +583,12 @@ public class CreateStoryActivity extends AppCompatActivity {
                             ? response.body().data.url
                             : response.body().data.fullUrl;
                     if (!android.text.TextUtils.isEmpty(uploadedUrl)) {
-                        uploadedUrls.add(uploadedUrl);
-                        if (index + 1 < total) {
-                            uploadAt(index + 1, authHeader, caption);
-                        } else {
-                            // Đăng từ ảnh cuối về ảnh đầu để ảnh đầu hiện đầu tiên trong trình xem story.
-                            createStoryRecord(authHeader, total - 1, caption, 0);
-                        }
+                        createStoryRecord(authHeader, uploadedUrl, caption);
                         return;
                     }
                 }
                 setSubmitting(false, "Chia sẻ lên Story của bạn");
-                Toast.makeText(CreateStoryActivity.this, "Tải ảnh " + (index + 1) + " thất bại (mã " + response.code() + ")", Toast.LENGTH_SHORT).show();
+                Toast.makeText(CreateStoryActivity.this, "Tải ảnh thất bại (mã " + response.code() + ")", Toast.LENGTH_SHORT).show();
             }
 
             @Override
@@ -419,43 +600,28 @@ public class CreateStoryActivity extends AppCompatActivity {
         });
     }
 
-    private void createStoryRecord(String authHeader, int urlIndex, String caption, int postedCount) {
-        final int total = uploadedUrls.size();
-        setSubmitting(true, "Đang đăng story " + (postedCount + 1) + "/" + total + "...");
-        ApiClient.getApiService().createStory(authHeader, new CreateStoryRequest(uploadedUrls.get(urlIndex), caption))
+    private void createStoryRecord(String authHeader, String url, String caption) {
+        setSubmitting(true, "Đang đăng story...");
+        ApiClient.getApiService().createStory(authHeader, new CreateStoryRequest(url, caption))
                 .enqueue(new Callback<CreateStoryResponse>() {
                     @Override
                     public void onResponse(@NonNull Call<CreateStoryResponse> call, @NonNull Response<CreateStoryResponse> response) {
+                        setSubmitting(false, "Chia sẻ lên Story của bạn");
                         if (response.isSuccessful() && response.body() != null) {
-                            if (urlIndex > 0) {
-                                createStoryRecord(authHeader, urlIndex - 1, caption, postedCount + 1);
-                                return;
-                            }
-                            setSubmitting(false, "Chia sẻ lên Story của bạn");
                             Toast.makeText(CreateStoryActivity.this, "Đăng story thành công", Toast.LENGTH_SHORT).show();
                             setResult(RESULT_OK);
                             finish();
                         } else {
-                            finishWithPartial(postedCount, total, "mã " + response.code());
+                            Toast.makeText(CreateStoryActivity.this, "Đăng story thất bại (mã " + response.code() + ")", Toast.LENGTH_SHORT).show();
                         }
                     }
 
                     @Override
                     public void onFailure(@NonNull Call<CreateStoryResponse> call, @NonNull Throwable t) {
-                        finishWithPartial(postedCount, total, t.getMessage());
+                        setSubmitting(false, "Chia sẻ lên Story của bạn");
+                        Toast.makeText(CreateStoryActivity.this, "Đăng story thất bại (" + t.getMessage() + ")", Toast.LENGTH_SHORT).show();
                     }
                 });
-    }
-
-    private void finishWithPartial(int posted, int total, String reason) {
-        setSubmitting(false, "Chia sẻ lên Story của bạn");
-        if (posted > 0) {
-            Toast.makeText(this, "Mới đăng được " + posted + "/" + total + " ảnh (" + reason + ")", Toast.LENGTH_LONG).show();
-            setResult(RESULT_OK);
-            finish();
-        } else {
-            Toast.makeText(this, "Đăng story thất bại (" + reason + ")", Toast.LENGTH_SHORT).show();
-        }
     }
 
     private void setSubmitting(boolean submitting, String label) {
