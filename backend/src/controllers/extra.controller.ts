@@ -99,6 +99,10 @@ export async function getStoryMusic(_req: Request, res: Response): Promise<void>
   successResponse(res, STORY_MUSIC_TRACKS, 'Lấy danh sách nhạc story thành công');
 }
 
+// Story hết hạn sau 24 giờ: chỉ lọc khi đọc, không xóa bản ghi
+const STORY_TTL_MS = 24 * 60 * 60 * 1000;
+const storyNotExpired = () => ({ createdAt: { gte: new Date(Date.now() - STORY_TTL_MS) } });
+
 function formatStory(s: any) {
   return {
     id: s.id,
@@ -118,6 +122,7 @@ export async function getStories(req: AuthRequest, res: Response): Promise<void>
   const blockedIds = await getBlockedUserIds(req.user?.userId);
 
   const where: any = {
+    ...storyNotExpired(),
     user: {
       accountStatus: 'Active',
       ...(blockedIds.length > 0 ? { id: { notIn: blockedIds } } : {}),
@@ -417,7 +422,7 @@ async function buildRestaurantsPayload(userId: number | undefined, keyword: stri
     if (!userId || followingIds.size === 0) {
       const myStories = userId
         ? await prisma.story.findMany({
-            where: { userId },
+            where: { userId, ...storyNotExpired() },
             include: { user: { select: { id: true, fullName: true, avatarUrl: true } } },
             orderBy: { createdAt: 'desc' },
             take: 10,
@@ -460,7 +465,7 @@ async function buildRestaurantsPayload(userId: number | undefined, keyword: stri
     }),
     targetStoryUserIds.length > 0
       ? prisma.story.findMany({
-          where: { userId: { in: targetStoryUserIds } },
+          where: { userId: { in: targetStoryUserIds }, ...storyNotExpired() },
           include: { user: { select: { id: true, fullName: true, avatarUrl: true } } },
           orderBy: { createdAt: 'desc' },
           take: 20,
