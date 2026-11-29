@@ -263,7 +263,21 @@ public class FavoriteRestaurantsActivity extends AppCompatActivity {
         }
     }
 
+    // Tạo story nay mở màn toàn màn hình kiểu Instagram; xong thì tải lại danh sách.
+    private final ActivityResultLauncher<android.content.Intent> createStoryLauncher = registerForActivityResult(
+            new ActivityResultContracts.StartActivityForResult(),
+            r -> { if (r.getResultCode() == RESULT_OK) fetchRestaurantsFromBackend(); });
+
     private void showCreateStoryPopup() {
+        if (ApiClient.getAuthHeader(this).isEmpty()) {
+            Toast.makeText(this, "Vui lòng đăng nhập để đăng story", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        createStoryLauncher.launch(new android.content.Intent(this, CreateStoryActivity.class));
+    }
+
+    /** Bản popup cũ (BottomSheet), không còn được gọi. */
+    private void showCreateStoryPopupLegacy() {
         String authHeader = ApiClient.getAuthHeader(this);
         if (authHeader.isEmpty()) {
             Toast.makeText(this, "Vui lòng đăng nhập để đăng story", Toast.LENGTH_SHORT).show();
