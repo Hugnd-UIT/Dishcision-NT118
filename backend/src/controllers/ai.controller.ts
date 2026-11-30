@@ -169,6 +169,11 @@ export async function fetchNearbyRestaurantsOSM(
   return places.slice(0, 20);
 }
 
+function sanitizeNoParentheses(val: any): string {
+  if (val === null || val === undefined) return '';
+  return String(val).replace(/[()]/g, '').trim();
+}
+
 async function callGeminiAI(prompt: string, useSearchGrounding: boolean = false): Promise<GeminiCallResult> {
   const startTime = Date.now();
   const apiKey = process.env.AI_KEY;
@@ -181,87 +186,64 @@ async function callGeminiAI(prompt: string, useSearchGrounding: boolean = false)
     };
   }
 
-  try {
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`;
-    const requestBody: any = {
-      contents: [{ parts: [{ text: prompt }] }],
-      generationConfig: {
-        temperature: 0.3,
-      },
-    };
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`;
+  const requestBody: any = {
+    contents: [{ parts: [{ text: prompt }] }],
+    generationConfig: {
+      temperature: 0.3,
+    },
+  };
 
-    if (useSearchGrounding) {
-      requestBody.tools = [{ google_search: {} }];
-    } else {
-      requestBody.generationConfig.responseMimeType = 'application/json';
-    }
+  if (useSearchGrounding) {
+    requestBody.tools = [{ google_search: {} }];
+  } else {
+    requestBody.generationConfig.responseMimeType = 'application/json';
+  }
 
-    const response = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(requestBody),
-    });
+  let lastData: any = null;
+  const maxAttempts = 2;
 
-    const latencyMs = Date.now() - startTime;
-
-    if (!response.ok) {
-      console.error(`[AI] Gemini API error: ${response.status} ${response.statusText}`);
-      return {
-        suggestions: null,
-        usageMetadata: { promptTokenCount: 0, candidatesTokenCount: 0, totalTokenCount: 0 },
-        latencyMs,
-        isFormatValid: false,
-      };
-    }
-
-    const data: any = await response.json();
-    const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-    if (!rawText) {
-      return {
-        suggestions: null,
-        usageMetadata: { promptTokenCount: 0, candidatesTokenCount: 0, totalTokenCount: 0 },
-        latencyMs,
-        isFormatValid: false,
-      };
-    }
-
-    const promptTokens = data?.usageMetadata?.promptTokenCount ?? Math.round(prompt.length / 3.5);
-    const completionTokens = data?.usageMetadata?.candidatesTokenCount ?? Math.round(rawText.length / 3.5);
-    const totalTokens = data?.usageMetadata?.totalTokenCount ?? (promptTokens + completionTokens);
-
-    const usageMetadata = {
-      promptTokenCount: promptTokens,
-      candidatesTokenCount: completionTokens,
-      totalTokenCount: totalTokens,
-    };
-
-    const cleaned = rawText
-      .replace(/```json\s*/gi, '')
-      .replace(/```\s*/gi, '')
-      .trim();
-
-    let parsed: any = null;
-    let isFormatValid = false;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     try {
-      const jsonMatch = cleaned.match(/\[[\s\S]*\]/);
-      if (jsonMatch) {
-        parsed = JSON.parse(jsonMatch[0]);
-        if (Array.isArray(parsed) && parsed.length > 0 && parsed[0]?.dishName) {
-          isFormatValid = true;
-        }
-      }
-    } catch {
-      isFormatValid = false;
-    }
+      const response = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(requestBody),
+      });
 
-    return {
-      suggestions: isFormatValid ? parsed : null,
-      usageMetadata,
-      latencyMs,
-      isFormatValid,
-    };
-  } catch (error) {
-    console.error('[AI] Call to Gemini failed:', error);
+      if (!response.ok) {
+        console.error(`[AI] Gemini API error, attempt ${attempt}/${maxAttempts}: ${response.status} ${response.statusText}`);
+        if (attempt < maxAttempts && (response.status === 503 || response.status === 429)) {
+          await new Promise((resolve) => setTimeout(resolve, 1500));
+          continue;
+        }
+        return {
+          suggestions: null,
+          usageMetadata: { promptTokenCount: 0, candidatesTokenCount: 0, totalTokenCount: 0 },
+          latencyMs: Date.now() - startTime,
+          isFormatValid: false,
+        };
+      }
+
+      lastData = await response.json();
+      break;
+    } catch (fetchError) {
+      console.error(`[AI] Call to Gemini failed, attempt ${attempt}/${maxAttempts}:`, fetchError);
+      if (attempt < maxAttempts) {
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+        continue;
+      }
+      return {
+        suggestions: null,
+        usageMetadata: { promptTokenCount: 0, candidatesTokenCount: 0, totalTokenCount: 0 },
+        latencyMs: Date.now() - startTime,
+        isFormatValid: false,
+      };
+    }
+  }
+
+  const rawText = lastData?.candidates?.[0]?.content?.parts?.[0]?.text;
+  if (!rawText) {
     return {
       suggestions: null,
       usageMetadata: { promptTokenCount: 0, candidatesTokenCount: 0, totalTokenCount: 0 },
@@ -269,6 +251,42 @@ async function callGeminiAI(prompt: string, useSearchGrounding: boolean = false)
       isFormatValid: false,
     };
   }
+
+  const promptTokens = lastData?.usageMetadata?.promptTokenCount ?? Math.round(prompt.length / 3.5);
+  const completionTokens = lastData?.usageMetadata?.candidatesTokenCount ?? Math.round(rawText.length / 3.5);
+  const totalTokens = lastData?.usageMetadata?.totalTokenCount ?? (promptTokens + completionTokens);
+
+  const usageMetadata = {
+    promptTokenCount: promptTokens,
+    candidatesTokenCount: completionTokens,
+    totalTokenCount: totalTokens,
+  };
+
+  const cleaned = rawText
+    .replace(/```json\s*/gi, '')
+    .replace(/```\s*/gi, '')
+    .trim();
+
+  let parsed: any = null;
+  let isFormatValid = false;
+  try {
+    const jsonMatch = cleaned.match(/\[[\s\S]*\]/);
+    if (jsonMatch) {
+      parsed = JSON.parse(jsonMatch[0]);
+      if (Array.isArray(parsed) && parsed.length > 0 && parsed[0]?.dishName) {
+        isFormatValid = true;
+      }
+    }
+  } catch {
+    isFormatValid = false;
+  }
+
+  return {
+    suggestions: isFormatValid ? parsed : null,
+    usageMetadata,
+    latencyMs: Date.now() - startTime,
+    isFormatValid,
+  };
 }
 
 // ── POST /ai/food-decide ──────────────────
@@ -287,9 +305,12 @@ export async function foodDecide(req: AuthRequest, res: Response): Promise<void>
     isFormatValid: false,
   };
 
-  const parsedLat = typeof userLat === 'number' ? userLat : parseFloat(String(userLat || ''));
-  const parsedLng = typeof userLng === 'number' ? userLng : parseFloat(String(userLng || ''));
-  const radiusKm = typeof maxDistanceKm === 'number' ? maxDistanceKm : (parseFloat(String(maxDistanceKm || '')) || 3);
+  const rawLat = userLat ?? (req.body as any).lat;
+  const rawLng = userLng ?? (req.body as any).userLon ?? (req.body as any).lon ?? (req.body as any).lng;
+  const parsedLat = typeof rawLat === 'number' ? rawLat : parseFloat(String(rawLat || ''));
+  const parsedLng = typeof rawLng === 'number' ? rawLng : parseFloat(String(rawLng || ''));
+  const rawDist = maxDistanceKm ?? (req.body as any).radiusKm ?? (req.body as any).distanceKm;
+  const radiusKm = typeof rawDist === 'number' ? rawDist : (parseFloat(String(rawDist || '')) || 3);
   const hasGps = !isNaN(parsedLat) && !isNaN(parsedLng) && parsedLat !== 0 && parsedLng !== 0;
 
   const targetDish = (foodPreference || craving || 'Món ngon đậm đà').trim();
@@ -326,20 +347,21 @@ ${candidatesText}
 YÊU CẦU BẮT BUỘC VÀ QUY TẮC KIỂM TRA THỰC ĐƠN THỰC TẾ:
 1. SỬ DỤNG CÔNG CỤ GOOGLE SEARCH để tra cứu thực tế thực đơn và đánh giá của từng quán trong danh sách trên.
 2. XÁC MINH CHẮC CHẮN 100%: Chỉ chọn những quán mà kết quả tìm kiếm XÁC MINH RÕ RÀNG có bán món "${targetDish}".
-3. TUYỆT ĐỐI LOẠI BỎ các quán cà phê, quán nước, quán bán món khác (cấm đoán mò "có thể có" hoặc "có lẽ"). Nếu quán không bán món này, HÃY GẠCH TÊN NGAY.
+3. TUYỆT ĐỐI LOẠI BỎ các quán cà phê, quán nước, quán bán món khác - cấm đoán mò có thể có hoặc có lẽ. Nếu quán không bán món này, HÃY GẠCH TÊN NGAY.
 4. NẾU các quán trong danh sách trên không có quán nào bán món "${targetDish}", hãy dùng Google Search tìm 3 quán bán món "${targetDish}" thực tế gần nhất quanh toạ độ ${parsedLat}, ${parsedLng} trong bán kính ${radiusKm} km.
 5. THÔNG TIN THỰC TẾ BẮT BUỘC TRÍCH XUẤT:
    - dishName: Tên món ăn chính xác có trên thực đơn
    - restaurantName: Tên quán ăn chính xác
    - address: Địa chỉ quán
    - distanceKm: Khoảng cách cự ly tính bằng km
-   - rating: Điểm số sao đánh giá thật trên internet (ví dụ 4.2, 4.5)
-   - reviewCount: Tổng số lượng bài đánh giá thật của khách (ví dụ 150, 350)
+   - rating: Điểm số sao đánh giá thật trên internet, ví dụ 4.2 hoặc 4.5
+   - reviewCount: Tổng số lượng bài đánh giá thật của khách, ví dụ 150 hoặc 350
    - sampleReview: Trích dẫn 1 câu nhận xét thật tiêu biểu của khách hàng về món ăn tại quán
-   - estimatedPrice: Giá tiền thực tế của món ăn trên thực đơn (ví dụ 45.000 - 65.000 VND)
+   - estimatedPrice: Giá tiền thực tế của món ăn trên thực đơn, ví dụ 45.000 - 65.000 VND
    - reason: Nhận xét ngắn gọn vì sao quán này ngon dựa trên đánh giá thực tế của thực khách
    - lat: Vĩ độ của quán
    - lng: Kinh độ của quán
+6. QUY TẮC BẮT BUỘC VỀ VĂN BẢN: TUYỆT ĐỐI KHÔNG SỬ DỤNG DẤU NGOẶC ĐƠN TRONG BẤT KỲ TRƯỜNG DỮ LIỆU NÀO TRẢ VỀ. Không dùng ngoặc đơn để chú thích hoặc ghi ví dụ.
 
 YÊU CẦU ĐỊNH DẠNG: Trả về DUY NHẤT một khối mã JSON \`\`\`json [ ... ] \`\`\` gồm tối đa 3 quán xuất sắc nhất, không thêm bất kỳ văn bản nào ngoài khối JSON:
 \`\`\`json
@@ -368,13 +390,15 @@ Người dùng đang cần gợi ý 3 món ăn ngon chuẩn vị Việt Nam:
 - Số người cùng ăn: ${companions || 1}
 - Nhu cầu đặc biệt: ${craving || 'Không có'}
 
+QUY TẮC BẮT BUỘC VỀ VĂN BẢN: TUYỆT ĐỐI KHÔNG SỬ DỤNG DẤU NGOẶC ĐƠN TRONG BẤT KỲ TRƯỜNG DỮ LIỆU NÀO TRẢ VỀ.
+
 YÊU CẦU ĐỊNH DẠNG: Trả về DUY NHẤT một khối mã JSON \`\`\`json [ ... ] \`\`\` gồm 3 món ăn:
 \`\`\`json
 [
   {
     "dishName": "Tên món ăn tiếng Việt",
     "restaurantName": "Gợi ý loại quán ăn hoặc tên quán phổ biến",
-    "reason": "Lý do gợi ý ngắn gọn, thu hút, đúng với tâm trạng",
+    "reason": "Lý do gợi ý ngắn gọn thu hút đúng với tâm trạng",
     "estimatedPrice": "45.000 - 65.000 VND",
     "rating": 4.5,
     "reviewCount": 100
@@ -419,15 +443,15 @@ YÊU CẦU ĐỊNH DẠNG: Trả về DUY NHẤT một khối mã JSON \`\`\`jso
 
       return {
         rank: idx + 1,
-        dishName: item.dishName || 'Món ngon gợi ý',
-        restaurantName: item.restaurantName || (matchedCandidate ? matchedCandidate.name : 'Quán ăn gần bạn'),
-        address: item.address || (matchedCandidate?.address) || 'Gần vị trí của bạn',
+        dishName: sanitizeNoParentheses(item.dishName || 'Món ngon gợi ý'),
+        restaurantName: sanitizeNoParentheses(item.restaurantName || (matchedCandidate ? matchedCandidate.name : 'Quán ăn gần bạn')),
+        address: sanitizeNoParentheses(item.address || (matchedCandidate?.address) || 'Gần vị trí của bạn'),
         distanceKm: finalDist,
         rating: bayesianRating,
         reviewCount: count > 0 ? count : undefined,
-        sampleReview: item.sampleReview || undefined,
-        reason: item.reason || '',
-        estimatedPrice: item.estimatedPrice || 'Bình dân',
+        sampleReview: item.sampleReview ? sanitizeNoParentheses(item.sampleReview) : undefined,
+        reason: sanitizeNoParentheses(item.reason || ''),
+        estimatedPrice: sanitizeNoParentheses(item.estimatedPrice || 'Bình dân'),
         lat: finalLat,
         lng: finalLng,
         mapsUrl,
@@ -458,13 +482,13 @@ YÊU CẦU ĐỊNH DẠNG: Trả về DUY NHẤT một khối mã JSON \`\`\`jso
     const shuffled = [...dbDishes].sort(() => Math.random() - 0.5).slice(0, 3);
     suggestions = shuffled.map((d, i) => ({
       rank: i + 1,
-      dishName: d.name,
-      restaurantName: d.storeUser.fullName,
+      dishName: sanitizeNoParentheses(d.name),
+      restaurantName: sanitizeNoParentheses(d.storeUser.fullName),
       address: 'Quán ăn trong ứng dụng Dishcision',
       distanceKm: hasGps ? 1.0 : undefined,
       rating: 4.5,
-      reason: `${d.description} - ${d.storeUser.fullName}`,
-      estimatedPrice: d.formattedPrice,
+      reason: sanitizeNoParentheses(`${d.description} - ${d.storeUser.fullName}`),
+      estimatedPrice: sanitizeNoParentheses(d.formattedPrice),
       mapsUrl: `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(d.storeUser.fullName)}`,
     }));
   }
