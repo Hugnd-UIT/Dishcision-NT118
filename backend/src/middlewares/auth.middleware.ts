@@ -92,3 +92,52 @@ export function authorizeAdmin(req: AuthRequest, res: Response, next: NextFuncti
   }
   next();
 }
+
+export async function optionalAuthenticate(req: AuthRequest, res: Response, next: NextFunction): Promise<void> {
+  const token = extractBearerToken(req);
+  if (!token) {
+    next();
+    return;
+  }
+
+  let payload: { userId: number; role: string };
+  try {
+    payload = verifyAccessToken(token);
+  } catch {
+    next();
+    return;
+  }
+
+  try {
+    const tokenHash = hashToken(token);
+    const [blacklistedToken, blacklistedHash, replacedSession] = await redis.mget(
+      `blacklist:${token}`,
+      `blacklist_hash:${tokenHash}`,
+      `session_replaced:${tokenHash}`
+    );
+    if (replacedSession || blacklistedToken || blacklistedHash) {
+      next();
+      return;
+    }
+
+    const user = await prisma.user.findUnique({
+      where: { id: payload.userId },
+      select: {
+        id: true,
+        role: true,
+        accountStatus: true,
+        sessions: {
+          where: { tokenHash },
+          select: { id: true },
+          take: 1,
+        },
+      },
+    });
+    if (user && user.accountStatus === 'Active' && user.sessions && user.sessions.length > 0) {
+      req.user = { userId: user.id, role: user.role };
+    }
+    next();
+  } catch (_err) {
+    next();
+  }
+}
