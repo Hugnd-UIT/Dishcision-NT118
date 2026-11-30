@@ -22,6 +22,7 @@ import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
 
 import com.example.dishcision.network.ApiClient;
+import com.example.dishcision.network.AuthHelper;
 import com.example.dishcision.network.AuthResponse;
 import com.example.dishcision.network.FollowingRestaurantsResponse;
 import com.example.dishcision.network.ImageLoader;
@@ -148,6 +149,8 @@ public class StoreDetailActivity extends AppCompatActivity {
                 Intent intent = new Intent(this, MyReviewsActivity.class);
                 if (currentStore != null && currentStore.name != null) {
                     intent.putExtra("RESTAURANT_NAME", currentStore.name);
+                    intent.putExtra("RESTAURANT_ID", currentStore.id);
+                    intent.putExtra("RESTAURANT_AVATAR", currentStore.avatarUrl);
                 }
                 startActivity(intent);
             });
@@ -223,6 +226,11 @@ public class StoreDetailActivity extends AppCompatActivity {
                     ? "@" + store.username
                     : "QUÁN ĂN TRÊN DISHCISION";
             tvStoreHandle.setText(handleText + " • " + store.followersCount + " người theo dõi");
+            tvStoreHandle.setOnClickListener(v -> {
+                Intent intent = new Intent(this, UserProfileActivity.class);
+                intent.putExtra("USER_ID", store.id);
+                startActivity(intent);
+            });
         }
         if (tvStoreName != null) tvStoreName.setText(store.name != null ? store.name : "");
 
@@ -286,6 +294,12 @@ public class StoreDetailActivity extends AppCompatActivity {
             } else {
                 layoutHighlightDish.setVisibility(View.GONE);
             }
+        }
+
+        View writeCard = findViewById(R.id.layoutWriteReviewCard);
+        if (writeCard != null) {
+            boolean isOwner = AuthHelper.getCurrentUserId(this) == store.id;
+            writeCard.setVisibility(isOwner ? View.GONE : View.VISIBLE);
         }
 
         renderReviews(store.reviews);

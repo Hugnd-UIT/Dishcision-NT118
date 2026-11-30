@@ -108,6 +108,7 @@ public class CreateStoryActivity extends AppCompatActivity {
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        stopPreview();
         io.shutdownNow();
     }
 
@@ -518,21 +519,59 @@ public class CreateStoryActivity extends AppCompatActivity {
             "🎵 Corncob - Kevin MacLeod"
     };
 
-    // Nhạc hiện chỉ là chữ nối vào chú thích (giống bản popup cũ), chưa phát âm thanh.
+    // Nhạc là chữ "🎵 Tên - Nghệ sĩ" nối vào chú thích; StoryActivity đọc tên bài này để phát file nhạc tương ứng.
     private void showMusicPicker() {
         if (isSubmitting) return;
         final List<String> items = new ArrayList<>();
         items.add("🚫 Không dùng nhạc");
         for (String s : SONGS) items.add(s);
         items.add("✏️ Nhập tên bài hát khác...");
-        new androidx.appcompat.app.AlertDialog.Builder(this)
+        int checked = items.indexOf(selectedMusic);
+        final int[] pick = {checked >= 0 ? checked : (selectedMusic.isEmpty() ? 0 : -1)};
+        // Chạm 1 bài = nghe thử ngay; bấm "Chọn" để dùng bài đang chọn.
+        androidx.appcompat.app.AlertDialog dlg = new androidx.appcompat.app.AlertDialog.Builder(this)
                 .setTitle("Chọn nhạc cho story")
-                .setItems(items.toArray(new String[0]), (d, which) -> {
+                .setSingleChoiceItems(items.toArray(new String[0]), pick[0], (d, which) -> {
+                    pick[0] = which;
+                    String file = which > 0 && which < items.size() - 1 ? StoryActivity.musicFileFor(items.get(which)) : "";
+                    if (file.isEmpty()) stopPreview(); else playPreview(file);
+                })
+                .setPositiveButton("Chọn", (d, w) -> {
+                    int which = pick[0];
+                    if (which < 0) return;
                     if (which == 0) setMusic("");
                     else if (which == items.size() - 1) askCustomMusic();
                     else setMusic(items.get(which));
                 })
-                .show();
+                .setNegativeButton("Hủy", null)
+                .create();
+        dlg.setOnDismissListener(d -> stopPreview());
+        dlg.show();
+    }
+
+    private android.media.MediaPlayer previewPlayer;
+
+    private void playPreview(String file) {
+        stopPreview();
+        try {
+            android.media.MediaPlayer mp = new android.media.MediaPlayer();
+            mp.setAudioAttributes(new android.media.AudioAttributes.Builder()
+                    .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                    .setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC).build());
+            mp.setDataSource(StoryActivity.musicUrl(file));
+            mp.setLooping(true);
+            mp.setOnPreparedListener(p -> { if (previewPlayer == p) p.start(); });
+            mp.setOnErrorListener((p, w, e) -> true);
+            previewPlayer = mp;
+            mp.prepareAsync();
+        } catch (Exception ignored) { }
+    }
+
+    private void stopPreview() {
+        if (previewPlayer != null) {
+            try { previewPlayer.release(); } catch (Exception ignored) { }
+            previewPlayer = null;
+        }
     }
 
     private void askCustomMusic() {

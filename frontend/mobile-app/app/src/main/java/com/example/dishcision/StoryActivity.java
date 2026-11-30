@@ -202,6 +202,7 @@ public class StoryActivity extends AppCompatActivity {
     @Override
     protected void onPause() {
         super.onPause();
+        try { if (musicPlayer != null && musicPlayer.isPlaying()) musicPlayer.pause(); } catch (Exception ignored) { }
         dialogsOpen++;
         syncPause();
     }
@@ -209,6 +210,7 @@ public class StoryActivity extends AppCompatActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        try { if (musicPlayer != null && !musicPlayer.isPlaying()) musicPlayer.start(); } catch (Exception ignored) { }
         if (dialogsOpen > 0) dialogsOpen--;
         syncPause();
     }
@@ -216,6 +218,7 @@ public class StoryActivity extends AppCompatActivity {
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        stopMusic();
         if (progressAnimator != null) progressAnimator.cancel();
     }
 
@@ -306,6 +309,8 @@ public class StoryActivity extends AppCompatActivity {
                         return;
                     }
                 }
+                // Xem story của 1 người: cũ → mới (kiểu Instagram)
+                if (filterUserId > 0) java.util.Collections.reverse(stories);
                 currentStoryIndex = 0;
                 if (targetStoryId > 0) {
                     for (int i = 0; i < stories.size(); i++) {
@@ -398,7 +403,63 @@ public class StoryActivity extends AppCompatActivity {
         }
 
         if (layoutReactions != null) layoutReactions.setVisibility(isOwnStory ? View.GONE : View.VISIBLE);
+        playMusicFor(story.caption);
         startProgress();
+    }
+
+    // Tên bài trong chú thích ("🎵 Tên - Nghệ sĩ") → file nhạc trên server (khớp STORY_MUSIC_TRACKS ở backend).
+    private static final String[][] TRACKS = {
+            {"airport lounge", "track_01_airport_lounge.mp3"}, {"apero hour", "track_02_apero_hour.mp3"},
+            {"as i figure", "track_03_as_i_figure.mp3"}, {"awesome call", "track_04_awesome_call.mp3"},
+            {"backbay lounge", "track_05_backbay_lounge.mp3"}, {"bass soli", "track_06_bass_soli.mp3"},
+            {"bossa antigua", "track_07_bossa_antigua.mp3"}, {"cool blast", "track_08_cool_blast.mp3"},
+            {"cool vibes", "track_09_cool_vibes.mp3"}, {"corncob", "track_10_corncob.mp3"}};
+    private android.media.MediaPlayer musicPlayer;
+    private String currentMusicFile = "";
+
+    /** File nhạc ứng với dòng "🎵 Tên - Nghệ sĩ" trong chú thích; "" nếu không có. */
+    static String musicFileFor(String caption) {
+        String file = "";
+        if (caption != null) {
+            for (String line : caption.split("\n")) {
+                if (!line.startsWith("🎵")) continue;
+                String name = line.substring(2).trim().toLowerCase(java.util.Locale.ROOT);
+                for (String[] t : TRACKS) if (name.startsWith(t[0])) file = t[1];
+            }
+        }
+        return file;
+    }
+
+    static String musicUrl(String file) {
+        return ApiClient.getBaseUrl().replaceAll("/api/v1/?$", "") + "/uploads/audio/" + file;
+    }
+
+    private void playMusicFor(String caption) {
+        String file = musicFileFor(caption);
+        if (file.equals(currentMusicFile) && musicPlayer != null) return;
+        stopMusic();
+        currentMusicFile = file;
+        if (file.isEmpty()) return;
+        try {
+            android.media.MediaPlayer mp = new android.media.MediaPlayer();
+            mp.setAudioAttributes(new android.media.AudioAttributes.Builder()
+                    .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                    .setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC).build());
+            mp.setDataSource(musicUrl(file));
+            mp.setLooping(true);
+            mp.setOnPreparedListener(p -> { if (!isFinishing() && musicPlayer == p) p.start(); });
+            mp.setOnErrorListener((p, w, e) -> true);
+            musicPlayer = mp;
+            mp.prepareAsync();
+        } catch (Exception ignored) { }
+    }
+
+    private void stopMusic() {
+        if (musicPlayer != null) {
+            try { musicPlayer.release(); } catch (Exception ignored) { }
+            musicPlayer = null;
+        }
+        currentMusicFile = "";
     }
 
     private void setupListeners() {

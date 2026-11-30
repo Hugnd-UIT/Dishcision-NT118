@@ -69,6 +69,14 @@ export async function createReview(req: AuthRequest, res: Response): Promise<voi
   const userId = req.user!.userId;
   const { restaurantName, locationUrl, rating, content, images, tags } = req.body;
 
+  // Chủ quán không được tự đánh giá quán của mình
+  const author = await prisma.user.findUnique({ where: { id: userId }, select: { role: true, fullName: true } });
+  if (author?.role === 'RestaurantAccount' && restaurantName
+      && author.fullName.trim().toLowerCase() === String(restaurantName).trim().toLowerCase()) {
+    errorResponse(res, 'Chủ quán không thể tự đánh giá quán của mình', 403);
+    return;
+  }
+
   const review = await prisma.review.create({
     data: {
       authorId: userId,

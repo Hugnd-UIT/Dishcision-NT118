@@ -137,6 +137,15 @@ public class MyReviewsActivity extends AppCompatActivity {
             if (tvModeBadge != null) tvModeBadge.setText("Cộng đồng");
             if (tvProfileName != null) tvProfileName.setText(restaurantNameFilter);
             if (tvUserSubtitle != null) tvUserSubtitle.setText("Đánh giá từ thực khách Dishcision");
+            String avatar = getIntent().getStringExtra("RESTAURANT_AVATAR");
+            ImageView imgAvatar = findViewById(R.id.imgAvatar);
+            if (imgAvatar != null && !TextUtils.isEmpty(avatar)) {
+                com.example.dishcision.network.ImageLoader.loadAvatar(imgAvatar, avatar);
+            }
+            int restaurantId = getIntent().getIntExtra("RESTAURANT_ID", 0);
+            if (restaurantId > 0 && restaurantId == currentUserId && btnWriteNewReview != null) {
+                btnWriteNewReview.setVisibility(View.GONE);
+            }
         } else {
             CurrentUserBinder.bind(this, findViewById(R.id.imgAvatar), tvProfileName, tvUserSubtitle);
         }

@@ -178,6 +178,7 @@ public class UserProfileActivity extends AppCompatActivity {
         setTabActive(tabReviews, false);
         if (tabPosts != null) tabPosts.setOnClickListener(v -> showTab(false));
         if (tabReviews != null) tabReviews.setOnClickListener(v -> showTab(true));
+        if (tvRatingBadge != null) tvRatingBadge.setOnClickListener(v -> showTab(true));
     }
 
     private void setTabActive(View tab, boolean active) {
@@ -217,15 +218,47 @@ public class UserProfileActivity extends AppCompatActivity {
                     @Override
                     public void onResponse(@NonNull Call<StoreDetailResponse> call, @NonNull Response<StoreDetailResponse> response) {
                         if (isFinishing() || isDestroyed() || tvRatingBadge == null) return;
+                        if (response.isSuccessful() && response.body() != null && response.body().data != null) {
+                            bindStoreInfo(response.body().data);
+                        }
                         if (!response.isSuccessful() || response.body() == null || response.body().data == null
-                                || response.body().data.rating <= 0) return;
-                        tvRatingBadge.setText(String.format(java.util.Locale.US, "%.1f ⭐", response.body().data.rating));
+                                || response.body().data.reviews == null || response.body().data.reviews.isEmpty()) return;
+                        // tính từ các đánh giá thật, không dùng số lưu sẵn của server (có thể chưa cập nhật)
+                        double sum = 0;
+                        for (ReviewsResponse.ReviewItem r : response.body().data.reviews) sum += r.rating;
+                        tvRatingBadge.setText(String.format(java.util.Locale.US, "%.1f ⭐", sum / response.body().data.reviews.size()));
                         tvRatingBadge.setVisibility(View.VISIBLE);
                     }
 
                     @Override
                     public void onFailure(@NonNull Call<StoreDetailResponse> call, @NonNull Throwable t) { }
                 });
+    }
+
+    private void bindStoreInfo(StoreDetailResponse.StoreDetailData s) {
+        View card = findViewById(R.id.layoutStoreInfo);
+        TextView info = findViewById(R.id.tvStoreInfo);
+        if (card == null || info == null) return;
+        StringBuilder sb = new StringBuilder();
+        if (s.address != null && !s.address.trim().isEmpty()) sb.append("📍 ").append(s.address.trim());
+        String hours = s.openHours != null ? s.openHours.trim() : "";
+        if (sb.length() > 0) sb.append("\n");
+        sb.append("⏱ ").append(s.isOpen ? "Đang mở cửa" : "Đã đóng cửa");
+        if (!hours.isEmpty()) sb.append(" · ").append(hours);
+        if (s.highlightDish != null && !s.highlightDish.trim().isEmpty()) {
+            sb.append("\n♨ Món nổi bật: ").append(s.highlightDish.trim());
+            if (s.dishPrice != null && !s.dishPrice.isEmpty()) sb.append(" – ").append(s.dishPrice);
+        }
+        info.setText(sb.toString());
+        card.setVisibility(View.VISIBLE);
+        View btn = findViewById(R.id.btnOpenStoreDetail);
+        if (btn != null) {
+            btn.setOnClickListener(v -> {
+                Intent i = new Intent(this, StoreDetailActivity.class);
+                i.putExtra("STORE_ID", targetUserId);
+                startActivity(i);
+            });
+        }
     }
 
     private void loadStoreReviews() {
