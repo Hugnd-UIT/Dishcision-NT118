@@ -1,0 +1,24 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Outer orange compass circle -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M12,2A10,10 0 1,1 2,12A10,10 0 0,1 12,2Z"
+        android:strokeColor="#FF5722"
+        android:strokeWidth="2.2" />
+    <!-- North-East needle (Green) -->
+    <path
+        android:fillColor="#4CAF50"
+        android:pathData="M16.24,7.76L14.12,14.12L9.88,9.88Z" />
+    <!-- South-West needle (Green) -->
+    <path
+        android:fillColor="#388E3C"
+        android:pathData="M7.76,16.24L9.88,9.88L14.12,14.12Z" />
+    <!-- Center pivot (Green) -->
+    <path
+        android:fillColor="#2E7D32"
+        android:pathData="M12,10.8A1.2,1.2 0 1,1 10.8,12A1.2,1.2 0 0,1 12,10.8Z" />
+</vector>

@@ -4,6 +4,8 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Typeface;
 import android.os.Bundle;
+import android.text.Editable;
+import android.text.TextWatcher;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -68,6 +70,10 @@ public class SearchActivity extends AppCompatActivity {
     private LinearLayout layoutTrendingContainer;
     private TextView tvEmptyTrending;
     private RelativeLayout btnSpinWheel;
+
+    private final List<DishModel> cachedDishes = new ArrayList<>();
+    private final List<String> baseKeywordPool = new ArrayList<>();
+    private TrendingResponse.TrendingData latestTrendingData = null;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -141,6 +147,13 @@ public class SearchActivity extends AppCompatActivity {
                 }
                 return false;
             });
+            edtSearchQuery.addTextChangedListener(new TextWatcher() {
+                @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+                @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
+                    renderDynamicSuggestionChips(s != null ? s.toString() : "");
+                }
+                @Override public void afterTextChanged(Editable s) {}
+            });
         }
 
         if (btnClearHistory != null) {
@@ -176,13 +189,32 @@ public class SearchActivity extends AppCompatActivity {
     }
 
     private void fetchFeaturedDish() {
-        ApiClient.getApiService().getDishes(null, null, null, 1).enqueue(new Callback<DishesResponse>() {
+        ApiClient.getApiService().getDishes(null, null, null, 50).enqueue(new Callback<DishesResponse>() {
             @Override
             public void onResponse(@NonNull Call<DishesResponse> call, @NonNull Response<DishesResponse> response) {
                 if (isFinishing() || isDestroyed()) return;
                 if (response.isSuccessful() && response.body() != null
                         && response.body().data != null && !response.body().data.isEmpty()) {
-                    bindFeaturedDish(response.body().data.get(0));
+                    cachedDishes.clear();
+                    cachedDishes.addAll(response.body().data);
+                    for (DishModel d : cachedDishes) {
+                        if (d.name != null && !d.name.trim().isEmpty() && !baseKeywordPool.contains(d.name.trim())) {
+                            baseKeywordPool.add(d.name.trim());
+                        }
+                        if (d.category != null && !d.category.trim().isEmpty() && !baseKeywordPool.contains(d.category.trim())) {
+                            baseKeywordPool.add(d.category.trim());
+                        }
+                    }
+                    DishModel bestDish = selectBestFeaturedDish(cachedDishes);
+                    if (bestDish != null) {
+                        bindFeaturedDish(bestDish);
+                    } else if (cardBestMatch != null) {
+                        cardBestMatch.setVisibility(View.GONE);
+                    }
+                    String currentQuery = edtSearchQuery != null && edtSearchQuery.getText() != null
+                            ? edtSearchQuery.getText().toString() : "";
+                    renderDynamicSuggestionChips(currentQuery);
+                    renderTrendingSection();
                 } else if (cardBestMatch != null) {
                     cardBestMatch.setVisibility(View.GONE);
                 }
@@ -193,6 +225,89 @@ public class SearchActivity extends AppCompatActivity {
                 if (cardBestMatch != null) cardBestMatch.setVisibility(View.GONE);
             }
         });
+    }
+
+    private DishModel selectBestFeaturedDish(List<DishModel> dishes) {
+        if (dishes == null || dishes.isEmpty()) return null;
+        SharedPreferences userPrefs = getSharedPreferences("DishcisionPrefs", MODE_PRIVATE);
+        java.util.Set<String> tastePrefs = userPrefs.getStringSet("user_taste_preferences", null);
+
+        DishModel best = null;
+        double bestScore = -1;
+        for (DishModel dish : dishes) {
+            if (dish == null) continue;
+            double score = dish.rating * 20.0 + Math.log1p(Math.max(0, dish.reviewsCount)) * 15.0;
+            if (dish.imageUrl != null && !dish.imageUrl.trim().isEmpty()) {
+                score += 10.0;
+            }
+            if (tastePrefs != null && !tastePrefs.isEmpty()) {
+                String haystack = ((dish.name != null ? dish.name : "") + " "
+                        + (dish.category != null ? dish.category : "")).toLowerCase(Locale.ROOT);
+                for (String pref : tastePrefs) {
+                    String cleanPref = pref.replaceAll("[^\\p{L}\\p{N}\\s]", "").trim().toLowerCase(Locale.ROOT);
+                    if (!cleanPref.isEmpty() && haystack.contains(cleanPref)) {
+                        score += 25.0;
+                        break;
+                    }
+                }
+            }
+            if (score > bestScore) {
+                bestScore = score;
+                best = dish;
+            }
+        }
+        return best;
+    }
+
+    private void renderDynamicSuggestionChips(String rawQuery) {
+        if (scrollSuggestionChips == null || layoutSuggestionContainer == null) return;
+        layoutSuggestionContainer.removeAllViews();
+
+        String query = rawQuery != null ? rawQuery.trim().toLowerCase(Locale.ROOT) : "";
+        List<String> ranked = new ArrayList<>();
+
+        if (query.isEmpty()) {
+            ranked.addAll(baseKeywordPool);
+        } else {
+            List<String> prefixMatches = new ArrayList<>();
+            List<String> containsMatches = new ArrayList<>();
+            for (String kw : baseKeywordPool) {
+                String lower = kw.toLowerCase(Locale.ROOT);
+                if (lower.startsWith(query)) {
+                    prefixMatches.add(kw);
+                } else if (lower.contains(query)) {
+                    containsMatches.add(kw);
+                }
+            }
+            ranked.addAll(prefixMatches);
+            ranked.addAll(containsMatches);
+        }
+
+        if (ranked.isEmpty()) {
+            scrollSuggestionChips.setVisibility(View.GONE);
+            return;
+        }
+        scrollSuggestionChips.setVisibility(View.VISIBLE);
+        int limit = Math.min(8, ranked.size());
+        for (int i = 0; i < limit; i++) {
+            String term = ranked.get(i);
+            TextView chip = new TextView(this);
+            chip.setText(term);
+            chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+            chip.setTextColor(ContextCompat.getColor(this, R.color.text_dark));
+            chip.setBackgroundResource(R.drawable.bg_chip_inactive);
+            chip.setPadding(dp(14), dp(6), dp(14), dp(6));
+            chip.setClickable(true);
+            chip.setFocusable(true);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+            );
+            if (i > 0) lp.setMarginStart(dp(8));
+            chip.setLayoutParams(lp);
+            chip.setOnClickListener(v -> executeSearch(term));
+            layoutSuggestionContainer.addView(chip);
+        }
     }
 
     private void bindFeaturedDish(DishModel dish) {
@@ -251,64 +366,40 @@ public class SearchActivity extends AppCompatActivity {
     }
 
     private void renderTrendingData(TrendingResponse.TrendingData data) {
+        this.latestTrendingData = data;
         List<String> suggestions = new ArrayList<>();
         if (data.trendingDishes != null) {
             for (String d : data.trendingDishes) {
-                if (d != null && !d.trim().isEmpty() && !suggestions.contains(d.trim())) {
-                    suggestions.add(d.trim());
+                if (d != null && !d.trim().isEmpty()) {
+                    String clean = d.trim();
+                    if (!suggestions.contains(clean)) suggestions.add(clean);
+                    if (!baseKeywordPool.contains(clean)) baseKeywordPool.add(0, clean);
                 }
             }
         }
-
-        if (scrollSuggestionChips != null && layoutSuggestionContainer != null) {
-            layoutSuggestionContainer.removeAllViews();
-            List<String> chipLabels = new ArrayList<>(suggestions);
-            if (chipLabels.isEmpty() && data.trendingHashtags != null) {
-                for (TrendingResponse.HashtagItem item : data.trendingHashtags) {
-                    if (item != null && item.tag != null && !item.tag.trim().isEmpty()) {
-                        chipLabels.add(item.tag.replace("#", "").trim());
+        if (data.trendingHashtags != null) {
+            for (TrendingResponse.HashtagItem item : data.trendingHashtags) {
+                if (item != null && item.tag != null && !item.tag.trim().isEmpty()) {
+                    String cleanTag = item.tag.replace("#", "").trim();
+                    if (!cleanTag.isEmpty() && !baseKeywordPool.contains(cleanTag)) {
+                        baseKeywordPool.add(cleanTag);
                     }
                 }
             }
-            if (chipLabels.isEmpty()) {
-                scrollSuggestionChips.setVisibility(View.GONE);
-            } else {
-                scrollSuggestionChips.setVisibility(View.VISIBLE);
-                int limit = Math.min(6, chipLabels.size());
-                for (int i = 0; i < limit; i++) {
-                    String term = chipLabels.get(i);
-                    TextView chip = new TextView(this);
-                    chip.setText(term);
-                    chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-                    chip.setTextColor(ContextCompat.getColor(this, R.color.text_dark));
-                    chip.setBackgroundResource(R.drawable.bg_chip_inactive);
-                    chip.setPadding(dp(14), dp(6), dp(14), dp(6));
-                    chip.setClickable(true);
-                    chip.setFocusable(true);
-                    LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                            LinearLayout.LayoutParams.WRAP_CONTENT,
-                            LinearLayout.LayoutParams.WRAP_CONTENT
-                    );
-                    if (i > 0) lp.setMarginStart(dp(8));
-                    chip.setLayoutParams(lp);
-                    chip.setOnClickListener(v -> executeSearch(term));
-                    layoutSuggestionContainer.addView(chip);
-                }
-            }
         }
 
+        String currentQuery = edtSearchQuery != null && edtSearchQuery.getText() != null
+                ? edtSearchQuery.getText().toString() : "";
+        renderDynamicSuggestionChips(currentQuery);
+
+        renderTrendingSection();
+    }
+
+    private void renderTrendingSection() {
         if (layoutTrendingContainer == null) return;
         layoutTrendingContainer.removeAllViews();
 
-        List<String> trendingTerms = new ArrayList<>(suggestions);
-        if (trendingTerms.isEmpty() && data.trendingHashtags != null) {
-            for (TrendingResponse.HashtagItem item : data.trendingHashtags) {
-                if (item != null && item.tag != null && !item.tag.trim().isEmpty()) {
-                    trendingTerms.add(item.tag.replace("#", "").trim());
-                }
-            }
-        }
-
+        List<String> trendingTerms = computeRankedTrendingTerms();
         if (trendingTerms.isEmpty()) {
             showEmptyTrending();
             return;
@@ -353,6 +444,63 @@ public class SearchActivity extends AppCompatActivity {
 
             layoutTrendingContainer.addView(row);
         }
+    }
+
+    private List<String> computeRankedTrendingTerms() {
+        java.util.Map<String, Double> scoreMap = new java.util.LinkedHashMap<>();
+        java.util.Map<String, String> labelMap = new java.util.LinkedHashMap<>();
+
+        if (latestTrendingData != null) {
+            if (latestTrendingData.trendingDishes != null) {
+                for (int i = 0; i < latestTrendingData.trendingDishes.size(); i++) {
+                    String raw = latestTrendingData.trendingDishes.get(i);
+                    if (raw == null || raw.trim().isEmpty()) continue;
+                    String label = raw.trim();
+                    String key = label.toLowerCase(Locale.ROOT);
+                    labelMap.putIfAbsent(key, label);
+                    scoreMap.put(key, scoreMap.getOrDefault(key, 0.0) + Math.max(20.0, 100.0 - i * 8.0));
+                }
+            }
+            if (latestTrendingData.trendingHashtags != null) {
+                for (TrendingResponse.HashtagItem item : latestTrendingData.trendingHashtags) {
+                    if (item == null || item.tag == null || item.tag.trim().isEmpty()) continue;
+                    String label = item.tag.replace("#", "").trim();
+                    if (label.isEmpty()) continue;
+                    String key = label.toLowerCase(Locale.ROOT);
+                    labelMap.putIfAbsent(key, label);
+                    scoreMap.put(key, scoreMap.getOrDefault(key, 0.0) + Math.max(10.0, item.postCount * 5.0));
+                }
+            }
+        }
+
+        for (DishModel dish : cachedDishes) {
+            if (dish == null || dish.name == null || dish.name.trim().isEmpty()) continue;
+            String label = dish.name.trim();
+            String key = label.toLowerCase(Locale.ROOT);
+            labelMap.putIfAbsent(key, label);
+            double dishScore = dish.rating * 10.0 + Math.log1p(Math.max(0, dish.reviewsCount)) * 8.0;
+            scoreMap.put(key, scoreMap.getOrDefault(key, 0.0) + dishScore);
+        }
+
+        List<String> history = loadHistoryList();
+        for (int i = 0; i < history.size(); i++) {
+            String h = history.get(i);
+            if (h == null || h.trim().isEmpty()) continue;
+            String key = h.trim().toLowerCase(Locale.ROOT);
+            if (scoreMap.containsKey(key)) {
+                scoreMap.put(key, scoreMap.get(key) + Math.max(5.0, 20.0 - i * 2.0));
+            }
+        }
+
+        List<java.util.Map.Entry<String, Double>> entries = new ArrayList<>(scoreMap.entrySet());
+        entries.sort((a, b) -> Double.compare(b.getValue(), a.getValue()));
+
+        List<String> result = new ArrayList<>();
+        for (java.util.Map.Entry<String, Double> entry : entries) {
+            String label = labelMap.get(entry.getKey());
+            if (label != null) result.add(label);
+        }
+        return result;
     }
 
     private void showEmptyTrending() {

@@ -137,7 +137,7 @@
                     android:layout_height="22dp"
                     android:layout_centerInParent="true"
                     android:contentDescription="@string/app_name"
-                    android:src="@drawable/ic_filter" />
+                    android:src="@drawable/ic_compass_explore" />
             </RelativeLayout>
         </LinearLayout>
 

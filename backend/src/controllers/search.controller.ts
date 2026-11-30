@@ -217,29 +217,36 @@ export async function getTrending(_req: Request, res: Response): Promise<void> {
         author: { accountStatus: 'Active' },
         createdAt: { gte: new Date(Date.now() - 30 * 24 * 60 * 60 * 1000) },
       },
-      select: { hashtags: true },
+      select: { hashtags: true, likesCount: true, commentsCount: true },
     }),
     prisma.dish.findMany({
       where: { storeUser: { accountStatus: 'Active' } },
-      orderBy: [{ reviewsCount: 'desc' }, { rating: 'desc' }],
-      take: 8,
-      select: { id: true, name: true, category: true, reviewsCount: true },
+      take: 40,
+      select: { id: true, name: true, category: true, rating: true, reviewsCount: true },
     }),
   ]);
 
-  const tagCount: Record<string, number> = {};
+  const tagScore: Record<string, number> = {};
   posts.forEach((p) => {
+    const engagementWeight = 1 + (p.likesCount || 0) * 0.5 + (p.commentsCount || 0) * 1.0;
     p.hashtags.forEach((tag) => {
-      tagCount[tag] = (tagCount[tag] || 0) + 1;
+      tagScore[tag] = (tagScore[tag] || 0) + engagementWeight;
     });
   });
 
-  const trendingHashtags = Object.entries(tagCount)
+  const trendingHashtags = Object.entries(tagScore)
     .sort(([, a], [, b]) => b - a)
     .slice(0, 10)
-    .map(([tag, postCount]) => ({ tag, postCount }));
+    .map(([tag, postCount]) => ({ tag, postCount: Math.round(postCount) }));
 
-  const trendingDishes = topDishes.map((d) => d.name);
+  const trendingDishes = topDishes
+    .map((d) => ({
+      name: d.name,
+      score: (d.rating || 0) * 2 + Math.log1p(d.reviewsCount || 0) * 3,
+    }))
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 10)
+    .map((d) => d.name);
 
   const result = { trendingHashtags, trendingDishes };
   await setCache(cacheKey, result, CACHE_TTL.TRENDING);
