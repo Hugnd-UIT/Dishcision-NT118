@@ -631,7 +631,12 @@ public class DecideActivity extends AppCompatActivity {
                                         aiSuggestedDishes.add(cleanDish);
 
                                         if (dishViews[shown] != null) {
-                                            dishViews[shown].setText((shown + 1) + ". " + cleanDish);
+                                            StringBuilder dishSb = new StringBuilder();
+                                            dishSb.append(shown + 1).append(". ").append(cleanDish);
+                                            if (s.estimatedPrice != null && !s.estimatedPrice.trim().isEmpty()) {
+                                                dishSb.append(" • ").append(s.estimatedPrice.trim());
+                                            }
+                                            dishViews[shown].setText(dishSb.toString());
                                         }
 
                                         if (restaurantViews[shown] != null) {
@@ -647,6 +652,9 @@ public class DecideActivity extends AppCompatActivity {
                                             if (s.rating != null && s.rating > 0) {
                                                 restSb.append(" • ").append(String.format(java.util.Locale.US, "%.1f", s.rating)).append(" sao");
                                             }
+                                            if (s.reviewCount != null && s.reviewCount > 0) {
+                                                restSb.append(" • ").append(s.reviewCount).append(" đánh giá");
+                                            }
                                             restaurantViews[shown].setText(restSb.toString());
                                         }
 
@@ -660,8 +668,18 @@ public class DecideActivity extends AppCompatActivity {
                                         }
 
                                         if (reasonViews[shown] != null) {
+                                            StringBuilder reasonSb = new StringBuilder();
                                             if (s.reason != null && !s.reason.trim().isEmpty()) {
-                                                reasonViews[shown].setText(s.reason.trim());
+                                                reasonSb.append(s.reason.trim());
+                                            }
+                                            if (s.sampleReview != null && !s.sampleReview.trim().isEmpty()) {
+                                                if (reasonSb.length() > 0) {
+                                                    reasonSb.append("\n");
+                                                }
+                                                reasonSb.append("Đánh giá thực tế từ khách: \"").append(s.sampleReview.trim()).append("\"");
+                                            }
+                                            if (reasonSb.length() > 0) {
+                                                reasonViews[shown].setText(reasonSb.toString());
                                                 reasonViews[shown].setVisibility(View.VISIBLE);
                                             } else {
                                                 reasonViews[shown].setVisibility(View.GONE);

@@ -50,6 +50,12 @@ public class FoodDecideResponse {
         @SerializedName("rating")
         public Double rating;
 
+        @SerializedName("reviewCount")
+        public Integer reviewCount;
+
+        @SerializedName("sampleReview")
+        public String sampleReview;
+
         @SerializedName("lat")
         public Double lat;
 

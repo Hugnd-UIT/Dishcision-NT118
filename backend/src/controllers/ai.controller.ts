@@ -44,10 +44,17 @@ export function calculateHaversineDistanceKm(
   return Math.round(earthRadiusKm * c * 10) / 10;
 }
 
+export function calculateBayesianRating(r: number, v: number, m: number = 10, c: number = 4.0): number {
+  if (!v || v <= 0) return Math.min(Math.max(r, 1.0), 5.0);
+  const wr = (v / (v + m)) * r + (m / (v + m)) * c;
+  return Math.round(wr * 10) / 10;
+}
+
 export async function fetchNearbyRestaurantsOSM(
   lat: number,
   lon: number,
-  radiusKm: number = 3
+  radiusKm: number = 3,
+  keyword?: string
 ): Promise<NearbyPlace[]> {
   const safeRadius = Math.min(Math.max(radiusKm, 0.5), 20);
   const dLat = safeRadius / 111.0;
@@ -62,7 +69,7 @@ export async function fetchNearbyRestaurantsOSM(
 
   // 1. Thử truy vấn Overpass API với bounding box
   try {
-    const ql = `[out:json][timeout:5];(node["amenity"~"restaurant|fast_food|cafe"](${bottom.toFixed(5)},${left.toFixed(5)},${top.toFixed(5)},${right.toFixed(5)}););out 30;`;
+    const ql = `[out:json][timeout:5];(node["amenity"~"restaurant|fast_food|cafe"](${bottom.toFixed(5)},${left.toFixed(5)},${top.toFixed(5)},${right.toFixed(5)}););out 40;`;
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), 4000);
     const resp = await fetch('https://overpass-api.de/api/interpreter', {
@@ -102,11 +109,13 @@ export async function fetchNearbyRestaurantsOSM(
     // Overpass gặp sự cố hoặc timeout thì chuyển tiếp sang Nominatim
   }
 
-  // 2. Nếu Overpass tìm thấy dưới 5 quán thì bổ sung qua Nominatim OpenStreetMap
-  if (places.length < 5) {
+  // 2. Nếu có keyword món ăn hoặc quán dưới 10 thì tìm thêm theo từ khóa trên Nominatim OpenStreetMap
+  const cleanKeyword = keyword?.trim();
+  if (cleanKeyword || places.length < 5) {
     try {
       const viewbox = `${left.toFixed(5)},${top.toFixed(5)},${right.toFixed(5)},${bottom.toFixed(5)}`;
-      const url = `https://nominatim.openstreetmap.org/search?format=json&q=nh%C3%A0+h%C3%A0ng&viewbox=${viewbox}&bounded=1&limit=25`;
+      const queryStr = cleanKeyword ? encodeURIComponent(cleanKeyword) : 'nh%C3%A0+h%C3%A0ng';
+      const url = `https://nominatim.openstreetmap.org/search?format=json&q=${queryStr}&viewbox=${viewbox}&bounded=1&limit=25`;
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), 4000);
       const resp = await fetch(url, {
@@ -143,12 +152,24 @@ export async function fetchNearbyRestaurantsOSM(
     }
   }
 
-  // Sắp xếp các quán từ gần nhất đến xa nhất và lấy tối đa 20 quán
-  places.sort((a, b) => a.distanceKm - b.distanceKm);
+  // Ưu tiên các quán có tên hoặc thể loại chứa từ khóa món ăn
+  if (cleanKeyword) {
+    const qLower = cleanKeyword.toLowerCase();
+    places.sort((a, b) => {
+      const aMatch = a.name.toLowerCase().includes(qLower) || (a.cuisine && a.cuisine.toLowerCase().includes(qLower));
+      const bMatch = b.name.toLowerCase().includes(qLower) || (b.cuisine && b.cuisine.toLowerCase().includes(qLower));
+      if (aMatch && !bMatch) return -1;
+      if (!aMatch && bMatch) return 1;
+      return a.distanceKm - b.distanceKm;
+    });
+  } else {
+    places.sort((a, b) => a.distanceKm - b.distanceKm);
+  }
+
   return places.slice(0, 20);
 }
 
-async function callGeminiAI(prompt: string): Promise<GeminiCallResult> {
+async function callGeminiAI(prompt: string, useSearchGrounding: boolean = false): Promise<GeminiCallResult> {
   const startTime = Date.now();
   const apiKey = process.env.AI_KEY;
   if (!apiKey) {
@@ -162,16 +183,23 @@ async function callGeminiAI(prompt: string): Promise<GeminiCallResult> {
 
   try {
     const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`;
+    const requestBody: any = {
+      contents: [{ parts: [{ text: prompt }] }],
+      generationConfig: {
+        temperature: 0.3,
+      },
+    };
+
+    if (useSearchGrounding) {
+      requestBody.tools = [{ google_search: {} }];
+    } else {
+      requestBody.generationConfig.responseMimeType = 'application/json';
+    }
+
     const response = await fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        contents: [{ parts: [{ text: prompt }] }],
-        generationConfig: {
-          temperature: 0.7,
-          responseMimeType: 'application/json',
-        },
-      }),
+      body: JSON.stringify(requestBody),
     });
 
     const latencyMs = Date.now() - startTime;
@@ -207,13 +235,20 @@ async function callGeminiAI(prompt: string): Promise<GeminiCallResult> {
       totalTokenCount: totalTokens,
     };
 
-    const cleaned = rawText.replace(/```json/g, '').replace(/```/g, '').trim();
+    const cleaned = rawText
+      .replace(/```json\s*/gi, '')
+      .replace(/```\s*/gi, '')
+      .trim();
+
     let parsed: any = null;
     let isFormatValid = false;
     try {
-      parsed = JSON.parse(cleaned);
-      if (Array.isArray(parsed) && parsed.length > 0 && parsed[0]?.dishName) {
-        isFormatValid = true;
+      const jsonMatch = cleaned.match(/\[[\s\S]*\]/);
+      if (jsonMatch) {
+        parsed = JSON.parse(jsonMatch[0]);
+        if (Array.isArray(parsed) && parsed.length > 0 && parsed[0]?.dishName) {
+          isFormatValid = true;
+        }
       }
     } catch {
       isFormatValid = false;
@@ -257,10 +292,12 @@ export async function foodDecide(req: AuthRequest, res: Response): Promise<void>
   const radiusKm = typeof maxDistanceKm === 'number' ? maxDistanceKm : (parseFloat(String(maxDistanceKm || '')) || 3);
   const hasGps = !isNaN(parsedLat) && !isNaN(parsedLng) && parsedLat !== 0 && parsedLng !== 0;
 
+  const targetDish = (foodPreference || craving || 'Món ngon đậm đà').trim();
+
   let candidatePlaces: NearbyPlace[] = [];
   if (hasGps) {
     try {
-      candidatePlaces = await fetchNearbyRestaurantsOSM(parsedLat, parsedLng, radiusKm);
+      candidatePlaces = await fetchNearbyRestaurantsOSM(parsedLat, parsedLng, radiusKm, targetDish);
     } catch (_e) {
       candidatePlaces = [];
     }
@@ -276,59 +313,77 @@ export async function foodDecide(req: AuthRequest, res: Response): Promise<void>
       .join('\n');
 
     prompt = `Bạn là chuyên gia tư vấn ẩm thực Việt Nam cho ứng dụng Dishcision.
-Người dùng đang cần gợi ý quán ăn và món ăn ngon nhất quanh khu vực hiện tại với các tiêu chí:
-- Vị trí GPS người dùng: ${parsedLat}, ${parsedLng}
-- Bán kính tìm kiếm: ${radiusKm} km
-- Sở thích món ăn: ${foodPreference || craving || 'Món ngon, chuẩn vị, hấp dẫn'}
-- Tâm trạng hoặc yêu cầu thêm: ${mood || 'Tìm quán ngon gần đây'}
-- Ngân sách: ${budget || 'Bình dân'}
-- Số người cùng ăn: ${companions || 1}
+Người dùng đang ở vị trí toạ độ GPS: ${parsedLat}, ${parsedLng}
+Bán kính tìm kiếm: ${radiusKm} km quanh vị trí hiện tại.
+Món ăn người dùng yêu cầu: "${targetDish}"
+Tâm trạng hoặc ghi chú thêm: ${mood || craving || 'Tìm quán ngon gần đây'}
+Ngân sách: ${budget || 'Bình dân'}
+Số người cùng ăn: ${companions || 1}
 
-Dưới đây là danh sách tối đa 20 quán ăn thực tế gần nhất trong bán kính do OpenStreetMap cung cấp:
+Dưới đây là danh sách các quán ăn quanh khu vực do bản đồ OpenStreetMap cung cấp:
 ${candidatesText}
 
-HƯỚNG DẪN ĐÁNH GIÁ VÀ LỰA CHỌN:
-1. Chọn ra 3 quán ăn xuất sắc nhất từ danh sách trên phù hợp với sở thích món ăn và ngân sách của người dùng.
-2. Với mỗi quán, gợi ý 1 món ăn đặc trưng nên thử nhất kèm khoảng giá hợp lý.
-3. Giải thích ngắn gọn lý do tại sao quán và món đó phù hợp dựa trên khẩu vị và khoảng cách.
-4. Giữ nguyên chính xác toạ độ vĩ độ và kinh độ của quán để phục vụ tính năng mở Google Maps chỉ đường.
-5. Đánh giá chất lượng quán: ưu tiên các quán có cự ly gần thuận tiện và uy tín.
+YÊU CẦU BẮT BUỘC VÀ QUY TẮC KIỂM TRA THỰC ĐƠN THỰC TẾ:
+1. SỬ DỤNG CÔNG CỤ GOOGLE SEARCH để tra cứu thực tế thực đơn và đánh giá của từng quán trong danh sách trên.
+2. XÁC MINH CHẮC CHẮN 100%: Chỉ chọn những quán mà kết quả tìm kiếm XÁC MINH RÕ RÀNG có bán món "${targetDish}".
+3. TUYỆT ĐỐI LOẠI BỎ các quán cà phê, quán nước, quán bán món khác (cấm đoán mò "có thể có" hoặc "có lẽ"). Nếu quán không bán món này, HÃY GẠCH TÊN NGAY.
+4. NẾU các quán trong danh sách trên không có quán nào bán món "${targetDish}", hãy dùng Google Search tìm 3 quán bán món "${targetDish}" thực tế gần nhất quanh toạ độ ${parsedLat}, ${parsedLng} trong bán kính ${radiusKm} km.
+5. THÔNG TIN THỰC TẾ BẮT BUỘC TRÍCH XUẤT:
+   - dishName: Tên món ăn chính xác có trên thực đơn
+   - restaurantName: Tên quán ăn chính xác
+   - address: Địa chỉ quán
+   - distanceKm: Khoảng cách cự ly tính bằng km
+   - rating: Điểm số sao đánh giá thật trên internet (ví dụ 4.2, 4.5)
+   - reviewCount: Tổng số lượng bài đánh giá thật của khách (ví dụ 150, 350)
+   - sampleReview: Trích dẫn 1 câu nhận xét thật tiêu biểu của khách hàng về món ăn tại quán
+   - estimatedPrice: Giá tiền thực tế của món ăn trên thực đơn (ví dụ 45.000 - 65.000 VND)
+   - reason: Nhận xét ngắn gọn vì sao quán này ngon dựa trên đánh giá thực tế của thực khách
+   - lat: Vĩ độ của quán
+   - lng: Kinh độ của quán
 
-YÊU CẦU: Trả về DUY NHẤT một mảng JSON gồm 3 đối tượng, không thêm bất kỳ văn bản nào khác ngoài JSON:
+YÊU CẦU ĐỊNH DẠNG: Trả về DUY NHẤT một khối mã JSON \`\`\`json [ ... ] \`\`\` gồm tối đa 3 quán xuất sắc nhất, không thêm bất kỳ văn bản nào ngoài khối JSON:
+\`\`\`json
 [
   {
-    "dishName": "Tên món ăn gợi ý",
-    "restaurantName": "Tên quán ăn chính xác trong danh sách",
-    "address": "Địa chỉ quán hoặc khu vực",
+    "dishName": "Tên món ăn cụ thể trên menu",
+    "restaurantName": "Tên quán ăn",
+    "address": "Địa chỉ quán",
     "distanceKm": 1.2,
-    "rating": 4.5,
-    "reason": "Lý do gợi ý ngắn gọn thuyết phục",
-    "estimatedPrice": "45.000 - 65.000 VND",
+    "rating": 4.3,
+    "reviewCount": 350,
+    "sampleReview": "Trích dẫn 1 câu nhận xét thật của khách",
+    "estimatedPrice": "65.000 VND",
+    "reason": "Lý do vì sao quán này ngon dựa trên đánh giá thực tế",
     "lat": 10.7769,
     "lng": 106.7009
   }
-]`;
+]
+\`\`\``;
   } else {
     prompt = `Bạn là chuyên gia tư vấn ẩm thực Việt Nam cho ứng dụng Dishcision.
-Dựa trên các tiêu chí sau, hãy gợi ý 3 món ăn ngon nhất, chuẩn vị Việt Nam:
+Người dùng đang cần gợi ý 3 món ăn ngon chuẩn vị Việt Nam:
 - Tâm trạng và cảm xúc: ${mood || 'Muốn ăn gì đó ngon miệng'}
-- Sở thích món ăn: ${foodPreference || craving || 'Món ngon đậm đà'}
+- Sở thích món ăn: ${targetDish}
 - Ngân sách: ${budget || 'Bình dân'}
 - Số người cùng ăn: ${companions || 1}
 - Nhu cầu đặc biệt: ${craving || 'Không có'}
 
-YÊU CẦU: Trả về DUY NHẤT một mảng JSON gồm 3 đối tượng, không thêm bất kỳ văn bản nào khác ngoài JSON:
+YÊU CẦU ĐỊNH DẠNG: Trả về DUY NHẤT một khối mã JSON \`\`\`json [ ... ] \`\`\` gồm 3 món ăn:
+\`\`\`json
 [
   {
     "dishName": "Tên món ăn tiếng Việt",
     "restaurantName": "Gợi ý loại quán ăn hoặc tên quán phổ biến",
     "reason": "Lý do gợi ý ngắn gọn, thu hút, đúng với tâm trạng",
-    "estimatedPrice": "45.000 - 65.000 VND"
+    "estimatedPrice": "45.000 - 65.000 VND",
+    "rating": 4.5,
+    "reviewCount": 100
   }
-]`;
+]
+\`\`\``;
   }
 
-  const aiResult = await callGeminiAI(prompt);
+  const aiResult = await callGeminiAI(prompt, hasGps);
   metrics = {
     promptTokens: aiResult.usageMetadata.promptTokenCount,
     completionTokens: aiResult.usageMetadata.candidatesTokenCount,
@@ -350,6 +405,10 @@ YÊU CẦU: Trả về DUY NHẤT một mảng JSON gồm 3 đối tượng, kh�
         ? matchedCandidate.distanceKm
         : (typeof item.distanceKm === 'number' ? item.distanceKm : (hasGps ? 1.0 : undefined));
 
+      const rawRating = typeof item.rating === 'number' ? item.rating : 4.5;
+      const count = typeof item.reviewCount === 'number' ? item.reviewCount : (typeof item.reviewsCount === 'number' ? item.reviewsCount : 0);
+      const bayesianRating = calculateBayesianRating(rawRating, count);
+
       let mapsUrl = '';
       if (finalLat && finalLng) {
         mapsUrl = `https://www.google.com/maps/dir/?api=1&destination=${finalLat},${finalLng}&travelmode=driving`;
@@ -364,7 +423,9 @@ YÊU CẦU: Trả về DUY NHẤT một mảng JSON gồm 3 đối tượng, kh�
         restaurantName: item.restaurantName || (matchedCandidate ? matchedCandidate.name : 'Quán ăn gần bạn'),
         address: item.address || (matchedCandidate?.address) || 'Gần vị trí của bạn',
         distanceKm: finalDist,
-        rating: typeof item.rating === 'number' ? item.rating : 4.5,
+        rating: bayesianRating,
+        reviewCount: count > 0 ? count : undefined,
+        sampleReview: item.sampleReview || undefined,
         reason: item.reason || '',
         estimatedPrice: item.estimatedPrice || 'Bình dân',
         lat: finalLat,
