@@ -25,6 +25,7 @@ import com.example.dishcision.network.ApiClient;
 import com.example.dishcision.network.AuthHelper;
 import com.example.dishcision.network.AuthResponse;
 import com.example.dishcision.network.FollowersListResponse;
+import com.example.dishcision.network.ImageLoader;
 import com.example.dishcision.network.TokenManager;
 import com.example.dishcision.network.UserProfileResponse;
 
