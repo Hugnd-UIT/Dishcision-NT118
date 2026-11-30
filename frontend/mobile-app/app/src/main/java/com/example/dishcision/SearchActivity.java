@@ -430,17 +430,13 @@ public class SearchActivity extends AppCompatActivity {
             lpLeft.addRule(RelativeLayout.CENTER_VERTICAL);
             row.addView(tvTerm, lpLeft);
 
-            TextView tvArrow = new TextView(this);
-            tvArrow.setText("↗");
-            tvArrow.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
-            tvArrow.setTextColor(ContextCompat.getColor(this, R.color.text_gray));
-            RelativeLayout.LayoutParams lpRight = new RelativeLayout.LayoutParams(
-                    RelativeLayout.LayoutParams.WRAP_CONTENT,
-                    RelativeLayout.LayoutParams.WRAP_CONTENT
-            );
+            ImageView ivArrow = new ImageView(this);
+            ivArrow.setImageResource(R.drawable.ic_arrow_trending_black);
+            ivArrow.setContentDescription(term);
+            RelativeLayout.LayoutParams lpRight = new RelativeLayout.LayoutParams(dp(16), dp(16));
             lpRight.addRule(RelativeLayout.ALIGN_PARENT_END);
             lpRight.addRule(RelativeLayout.CENTER_VERTICAL);
-            row.addView(tvArrow, lpRight);
+            row.addView(ivArrow, lpRight);
 
             layoutTrendingContainer.addView(row);
         }

@@ -264,10 +264,14 @@
                         android:layout_alignParentEnd="true"
                         android:layout_centerVertical="true"
                         android:clickable="true"
+                        android:drawablePadding="4dp"
                         android:focusable="true"
-                        android:text="🗑 Xóa tất cả"
-                        android:textColor="@color/text_gray"
-                        android:textSize="12sp" />
+                        android:gravity="center_vertical"
+                        android:text="Xóa tất cả"
+                        android:textColor="#E53935"
+                        android:textSize="12sp"
+                        android:textStyle="bold"
+                        app:drawableStartCompat="@drawable/ic_trash_red" />
                 </RelativeLayout>
 
                 <LinearLayout
