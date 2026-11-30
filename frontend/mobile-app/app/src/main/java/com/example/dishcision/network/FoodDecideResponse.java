@@ -37,6 +37,27 @@ public class FoodDecideResponse {
 
         @SerializedName("estimatedPrice")
         public String estimatedPrice;
+
+        @SerializedName("restaurantName")
+        public String restaurantName;
+
+        @SerializedName("address")
+        public String address;
+
+        @SerializedName("distanceKm")
+        public Double distanceKm;
+
+        @SerializedName("rating")
+        public Double rating;
+
+        @SerializedName("lat")
+        public Double lat;
+
+        @SerializedName("lng")
+        public Double lng;
+
+        @SerializedName("mapsUrl")
+        public String mapsUrl;
     }
 }
 

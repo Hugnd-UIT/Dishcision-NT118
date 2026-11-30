@@ -1,9 +1,16 @@
 package com.example.dishcision;
 
+import android.Manifest;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.graphics.Typeface;
+import android.location.Location;
+import android.location.LocationManager;
+import android.net.Uri;
 import android.os.Bundle;
+import android.provider.Settings;
+import android.text.TextUtils;
 import android.view.View;
 import android.view.animation.DecelerateInterpolator;
 import android.view.inputmethod.InputMethodManager;
@@ -17,6 +24,8 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.activity.EdgeToEdge;
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.annotation.NonNull;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.content.ContextCompat;
@@ -68,6 +77,13 @@ public class DecideActivity extends AppCompatActivity {
     private final List<String> currentDishes = new ArrayList<>();
     private final Random random = new Random();
 
+    private ActivityResultLauncher<String[]> locationPermissionLauncher;
+    private Double currentGpsLat = null;
+    private Double currentGpsLng = null;
+    private double selectedDistanceKm = 3.0;
+    private TextView activeTvGpsStatus = null;
+    private TextView activeBtnEnableGps = null;
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -78,6 +94,7 @@ public class DecideActivity extends AppCompatActivity {
         View bottomNav = findViewById(R.id.bottomNavigation);
         ScrollView scrollContent = findViewById(R.id.scrollContent);
 
+        setupLocationLauncher();
         ApiClient.init(this);
         initViews();
 
@@ -304,6 +321,105 @@ public class DecideActivity extends AppCompatActivity {
         BottomNavHelper.bind(this, BottomNavHelper.TAB_DECIDE);
     }
 
+    private void setupLocationLauncher() {
+        locationPermissionLauncher = registerForActivityResult(
+                new ActivityResultContracts.RequestMultiplePermissions(),
+                result -> {
+                    boolean fine = Boolean.TRUE.equals(result.get(Manifest.permission.ACCESS_FINE_LOCATION));
+                    boolean coarse = Boolean.TRUE.equals(result.get(Manifest.permission.ACCESS_COARSE_LOCATION));
+                    if (fine || coarse) {
+                        fetchCurrentGpsLocation();
+                    } else {
+                        Toast.makeText(this, "Vui lòng cấp quyền vị trí để AI tìm quán gần bạn", Toast.LENGTH_SHORT).show();
+                    }
+                }
+        );
+    }
+
+    private boolean hasLocationPermission() {
+        return ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+                || ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private boolean isLocationEnabled() {
+        LocationManager locationManager = (LocationManager) getSystemService(Context.LOCATION_SERVICE);
+        if (locationManager == null) return false;
+        return locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER)
+                || locationManager.isProviderEnabled(LocationManager.NETWORK_PROVIDER);
+    }
+
+    private void requestLocationAccess() {
+        if (!hasLocationPermission()) {
+            if (locationPermissionLauncher != null) {
+                locationPermissionLauncher.launch(new String[]{
+                        Manifest.permission.ACCESS_FINE_LOCATION,
+                        Manifest.permission.ACCESS_COARSE_LOCATION
+                });
+            }
+        } else if (!isLocationEnabled()) {
+            Toast.makeText(this, "Vui lòng bật định vị GPS trong cài đặt", Toast.LENGTH_SHORT).show();
+            startActivity(new Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS));
+        } else {
+            fetchCurrentGpsLocation();
+        }
+    }
+
+    private void fetchCurrentGpsLocation() {
+        if (!hasLocationPermission()) return;
+        try {
+            LocationManager lm = (LocationManager) getSystemService(Context.LOCATION_SERVICE);
+            if (lm == null) return;
+            Location loc = null;
+            if (lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
+                loc = lm.getLastKnownLocation(LocationManager.GPS_PROVIDER);
+            }
+            if (loc == null && lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
+                loc = lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER);
+            }
+            if (loc != null) {
+                currentGpsLat = loc.getLatitude();
+                currentGpsLng = loc.getLongitude();
+                updateGpsViewsState(true);
+            } else {
+                try {
+                    String provider = lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER) ? LocationManager.NETWORK_PROVIDER : LocationManager.GPS_PROVIDER;
+                    lm.requestSingleUpdate(provider, new android.location.LocationListener() {
+                        @Override
+                        public void onLocationChanged(@NonNull Location location) {
+                            currentGpsLat = location.getLatitude();
+                            currentGpsLng = location.getLongitude();
+                            updateGpsViewsState(true);
+                        }
+
+                        @Override
+                        public void onStatusChanged(String provider, int status, Bundle extras) {}
+
+                        @Override
+                        public void onProviderEnabled(@NonNull String provider) {}
+
+                        @Override
+                        public void onProviderDisabled(@NonNull String provider) {}
+                    }, null);
+                } catch (Exception ignored) {}
+            }
+        } catch (SecurityException ignored) {}
+    }
+
+    private void updateGpsViewsState(boolean hasLocation) {
+        if (activeTvGpsStatus != null) {
+            if (hasLocation) {
+                activeTvGpsStatus.setText("Đã xác định vị trí hiện tại của bạn");
+                activeTvGpsStatus.setTextColor(ContextCompat.getColor(this, R.color.primary));
+            } else {
+                activeTvGpsStatus.setText("Vui lòng bật định vị GPS để nhận vị trí chính xác");
+                activeTvGpsStatus.setTextColor(ContextCompat.getColor(this, R.color.text_dark));
+            }
+        }
+        if (activeBtnEnableGps != null) {
+            activeBtnEnableGps.setText(hasLocation ? "Cập nhật lại" : "Bật định vị");
+        }
+    }
+
     private void showAiSuggestDialog() {
         BottomSheetDialog dialog = new BottomSheetDialog(this);
         View dialogView = getLayoutInflater().inflate(R.layout.layout_dialog_ai_suggest, null);
@@ -316,17 +432,43 @@ public class DecideActivity extends AppCompatActivity {
         dialog.getBehavior().setState(com.google.android.material.bottomsheet.BottomSheetBehavior.STATE_EXPANDED);
 
         ImageView btnCloseAiDialog = dialogView.findViewById(R.id.btnCloseAiDialog);
+        TextView tvGpsStatus = dialogView.findViewById(R.id.tvGpsStatus);
+        TextView btnEnableGps = dialogView.findViewById(R.id.btnEnableGps);
+        EditText edtAiFoodPreference = dialogView.findViewById(R.id.edtAiFoodPreference);
         EditText edtAiCraving = dialogView.findViewById(R.id.edtAiCraving);
+
+        TextView chipDist1 = dialogView.findViewById(R.id.chipDist1);
+        TextView chipDist2 = dialogView.findViewById(R.id.chipDist2);
+        TextView chipDist3 = dialogView.findViewById(R.id.chipDist3);
+        TextView chipDist5 = dialogView.findViewById(R.id.chipDist5);
+        TextView chipDist10 = dialogView.findViewById(R.id.chipDist10);
+
         RelativeLayout btnCallGemini = dialogView.findViewById(R.id.btnCallGemini);
         TextView tvBtnCallGemini = dialogView.findViewById(R.id.tvBtnCallGemini);
         ProgressBar pbAiLoading = dialogView.findViewById(R.id.pbAiLoading);
         LinearLayout containerAiResults = dialogView.findViewById(R.id.containerAiResults);
+
+        LinearLayout cardAiItem1 = dialogView.findViewById(R.id.cardAiItem1);
         TextView tvAiDish1 = dialogView.findViewById(R.id.tvAiDish1);
+        TextView tvAiRestaurant1 = dialogView.findViewById(R.id.tvAiRestaurant1);
+        TextView tvAiAddress1 = dialogView.findViewById(R.id.tvAiAddress1);
         TextView tvAiReason1 = dialogView.findViewById(R.id.tvAiReason1);
+        LinearLayout btnDirections1 = dialogView.findViewById(R.id.btnDirections1);
+
+        LinearLayout cardAiItem2 = dialogView.findViewById(R.id.cardAiItem2);
         TextView tvAiDish2 = dialogView.findViewById(R.id.tvAiDish2);
+        TextView tvAiRestaurant2 = dialogView.findViewById(R.id.tvAiRestaurant2);
+        TextView tvAiAddress2 = dialogView.findViewById(R.id.tvAiAddress2);
         TextView tvAiReason2 = dialogView.findViewById(R.id.tvAiReason2);
+        LinearLayout btnDirections2 = dialogView.findViewById(R.id.btnDirections2);
+
+        LinearLayout cardAiItem3 = dialogView.findViewById(R.id.cardAiItem3);
         TextView tvAiDish3 = dialogView.findViewById(R.id.tvAiDish3);
+        TextView tvAiRestaurant3 = dialogView.findViewById(R.id.tvAiRestaurant3);
+        TextView tvAiAddress3 = dialogView.findViewById(R.id.tvAiAddress3);
         TextView tvAiReason3 = dialogView.findViewById(R.id.tvAiReason3);
+        LinearLayout btnDirections3 = dialogView.findViewById(R.id.btnDirections3);
+
         RelativeLayout btnApplyAiToWheel = dialogView.findViewById(R.id.btnApplyAiToWheel);
         ImageView[] aiStars = {
                 dialogView.findViewById(R.id.aiStar1),
@@ -344,6 +486,53 @@ public class DecideActivity extends AppCompatActivity {
                 "Rất phù hợp"
         };
         final int[] lastAiRequestId = {0};
+
+        activeTvGpsStatus = tvGpsStatus;
+        activeBtnEnableGps = btnEnableGps;
+        dialog.setOnDismissListener(d -> {
+            activeTvGpsStatus = null;
+            activeBtnEnableGps = null;
+        });
+
+        if (hasLocationPermission() && isLocationEnabled()) {
+            fetchCurrentGpsLocation();
+        } else {
+            updateGpsViewsState(false);
+        }
+
+        if (btnEnableGps != null) {
+            btnEnableGps.setOnClickListener(v -> requestLocationAccess());
+        }
+
+        TextView[] distChips = {chipDist1, chipDist2, chipDist3, chipDist5, chipDist10};
+        int[] distValues = {1, 2, 3, 5, 10};
+
+        Runnable updateChipsUi = () -> {
+            for (int i = 0; i < distChips.length; i++) {
+                TextView chip = distChips[i];
+                if (chip == null) continue;
+                if (distValues[i] == selectedDistanceKm) {
+                    chip.setBackgroundResource(R.drawable.bg_chip_active);
+                    chip.setTextColor(ContextCompat.getColor(DecideActivity.this, R.color.white));
+                    chip.setTypeface(null, Typeface.BOLD);
+                } else {
+                    chip.setBackgroundResource(R.drawable.bg_favorite_search);
+                    chip.setTextColor(ContextCompat.getColor(DecideActivity.this, R.color.text_dark));
+                    chip.setTypeface(null, Typeface.NORMAL);
+                }
+            }
+        };
+        updateChipsUi.run();
+
+        for (int i = 0; i < distChips.length; i++) {
+            final int val = distValues[i];
+            if (distChips[i] != null) {
+                distChips[i].setOnClickListener(v -> {
+                    selectedDistanceKm = val;
+                    updateChipsUi.run();
+                });
+            }
+        }
 
         for (int i = 0; i < aiStars.length; i++) {
             final int starValue = i + 1;
@@ -378,38 +567,57 @@ public class DecideActivity extends AppCompatActivity {
         if (btnCloseAiDialog != null) btnCloseAiDialog.setOnClickListener(v -> dialog.dismiss());
 
         final List<String> aiSuggestedDishes = new ArrayList<>();
+        LinearLayout[] itemCards = {cardAiItem1, cardAiItem2, cardAiItem3};
         TextView[] dishViews = {tvAiDish1, tvAiDish2, tvAiDish3};
+        TextView[] restaurantViews = {tvAiRestaurant1, tvAiRestaurant2, tvAiRestaurant3};
+        TextView[] addressViews = {tvAiAddress1, tvAiAddress2, tvAiAddress3};
         TextView[] reasonViews = {tvAiReason1, tvAiReason2, tvAiReason3};
+        LinearLayout[] directionsButtons = {btnDirections1, btnDirections2, btnDirections3};
 
         if (btnCallGemini != null) {
             btnCallGemini.setOnClickListener(v -> {
-                String promptText = edtAiCraving != null ? edtAiCraving.getText().toString().trim() : "";
-                if (promptText.isEmpty()) {
-                    promptText = "Gợi ý món ăn ngon hôm nay";
+                if (currentGpsLat == null || currentGpsLng == null) {
+                    Toast.makeText(DecideActivity.this, "Vui lòng bật định vị GPS để nhận vị trí chính xác", Toast.LENGTH_SHORT).show();
+                    requestLocationAccess();
+                    return;
                 }
 
-                android.view.inputmethod.InputMethodManager imm =
-                        (android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
-                if (imm != null) imm.hideSoftInputFromWindow(dialogView.getWindowToken(), 0);
+                try {
+                    InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+                    if (imm != null) imm.hideSoftInputFromWindow(dialogView.getWindowToken(), 0);
+                } catch (Exception ignored) {}
+
+                String foodPref = edtAiFoodPreference != null ? edtAiFoodPreference.getText().toString().trim() : "";
+                String cravingText = edtAiCraving != null ? edtAiCraving.getText().toString().trim() : "";
+                String promptText = !cravingText.isEmpty() ? cravingText : (!foodPref.isEmpty() ? foodPref : "Gợi ý quán và món ăn ngon hôm nay");
                 if (pbAiLoading != null) pbAiLoading.setVisibility(View.VISIBLE);
-                if (tvBtnCallGemini != null) tvBtnCallGemini.setText("Đang suy nghĩ...");
+                if (tvBtnCallGemini != null) tvBtnCallGemini.setText("Đang tìm quán và món ngon...");
                 btnCallGemini.setEnabled(false);
                 applyAiStarRating(aiStars, tvAiRatingLabel, ratingDescriptions, 0);
 
-                FoodDecideRequest request = new FoodDecideRequest(promptText, "Bình dân", 1, promptText);
+                FoodDecideRequest request = new FoodDecideRequest(
+                        promptText,
+                        "Bình dân",
+                        1,
+                        promptText,
+                        foodPref,
+                        currentGpsLat,
+                        currentGpsLng,
+                        selectedDistanceKm
+                );
+
                 ApiClient.getApiService().foodDecide(request).enqueue(new Callback<FoodDecideResponse>() {
                     @Override
                     public void onResponse(@NonNull Call<FoodDecideResponse> call, @NonNull Response<FoodDecideResponse> response) {
                         btnCallGemini.setEnabled(true);
                         if (pbAiLoading != null) pbAiLoading.setVisibility(View.GONE);
-                        if (tvBtnCallGemini != null) tvBtnCallGemini.setText("Nhận món ăn");
+                        if (tvBtnCallGemini != null) tvBtnCallGemini.setText("Tìm quán và món ngon");
 
                         if (isFinishing() || isDestroyed()) return;
 
                         aiSuggestedDishes.clear();
                         for (int i = 0; i < 3; i++) {
-                            if (dishViews[i] != null) dishViews[i].setVisibility(View.GONE);
-                            if (reasonViews[i] != null) reasonViews[i].setVisibility(View.GONE);
+                            if (itemCards[i] != null) itemCards[i].setVisibility(View.GONE);
                         }
 
                         if (response.isSuccessful() && response.body() != null && response.body().getData() != null) {
@@ -418,23 +626,77 @@ public class DecideActivity extends AppCompatActivity {
                             if (list != null) {
                                 int shown = 0;
                                 for (FoodDecideResponse.Suggestion s : list) {
-                                    if (s != null && s.dishName != null && !s.dishName.trim().isEmpty()) {
-                                        String cleanName = s.dishName.trim();
-                                        aiSuggestedDishes.add(cleanName);
-                                        if (shown < 3) {
-                                            if (dishViews[shown] != null) {
-                                                dishViews[shown].setText((shown + 1) + ". " + cleanName);
-                                                dishViews[shown].setVisibility(View.VISIBLE);
-                                            }
-                                            if (reasonViews[shown] != null) {
-                                                String reason = s.reason != null ? s.reason.trim() : "";
-                                                if (!reason.isEmpty()) {
-                                                    reasonViews[shown].setText(reason);
-                                                    reasonViews[shown].setVisibility(View.VISIBLE);
-                                                }
-                                            }
-                                            shown++;
+                                    if (s != null && s.dishName != null && !s.dishName.trim().isEmpty() && shown < 3) {
+                                        String cleanDish = s.dishName.trim();
+                                        aiSuggestedDishes.add(cleanDish);
+
+                                        if (dishViews[shown] != null) {
+                                            dishViews[shown].setText((shown + 1) + ". " + cleanDish);
                                         }
+
+                                        if (restaurantViews[shown] != null) {
+                                            StringBuilder restSb = new StringBuilder();
+                                            if (s.restaurantName != null && !s.restaurantName.trim().isEmpty()) {
+                                                restSb.append(s.restaurantName.trim());
+                                            } else {
+                                                restSb.append("Quán ăn gợi ý");
+                                            }
+                                            if (s.distanceKm != null && s.distanceKm > 0) {
+                                                restSb.append(" • Cách ").append(String.format(java.util.Locale.US, "%.1f", s.distanceKm)).append(" km");
+                                            }
+                                            if (s.rating != null && s.rating > 0) {
+                                                restSb.append(" • ").append(String.format(java.util.Locale.US, "%.1f", s.rating)).append(" sao");
+                                            }
+                                            restaurantViews[shown].setText(restSb.toString());
+                                        }
+
+                                        if (addressViews[shown] != null) {
+                                            if (s.address != null && !s.address.trim().isEmpty()) {
+                                                addressViews[shown].setText(s.address.trim());
+                                                addressViews[shown].setVisibility(View.VISIBLE);
+                                            } else {
+                                                addressViews[shown].setVisibility(View.GONE);
+                                            }
+                                        }
+
+                                        if (reasonViews[shown] != null) {
+                                            if (s.reason != null && !s.reason.trim().isEmpty()) {
+                                                reasonViews[shown].setText(s.reason.trim());
+                                                reasonViews[shown].setVisibility(View.VISIBLE);
+                                            } else {
+                                                reasonViews[shown].setVisibility(View.GONE);
+                                            }
+                                        }
+
+                                        if (directionsButtons[shown] != null) {
+                                            final String targetMapUrl = (s.mapsUrl != null && !s.mapsUrl.trim().isEmpty()) ? s.mapsUrl.trim() : null;
+                                            final Double targetLat = s.lat;
+                                            final Double targetLng = s.lng;
+                                            final String fallbackName = s.restaurantName != null ? s.restaurantName : cleanDish;
+
+                                            directionsButtons[shown].setOnClickListener(vDir -> {
+                                                try {
+                                                    Intent mapIntent;
+                                                    if (targetMapUrl != null) {
+                                                        mapIntent = new Intent(Intent.ACTION_VIEW, Uri.parse(targetMapUrl));
+                                                    } else if (targetLat != null && targetLng != null) {
+                                                        String dirUrl = "https://www.google.com/maps/dir/?api=1&destination=" + targetLat + "," + targetLng + "&travelmode=driving";
+                                                        mapIntent = new Intent(Intent.ACTION_VIEW, Uri.parse(dirUrl));
+                                                    } else {
+                                                        String searchUrl = "https://www.google.com/maps/search/?api=1&query=" + Uri.encode(fallbackName);
+                                                        mapIntent = new Intent(Intent.ACTION_VIEW, Uri.parse(searchUrl));
+                                                    }
+                                                    startActivity(mapIntent);
+                                                } catch (Exception ex) {
+                                                    Toast.makeText(DecideActivity.this, "Không thể mở ứng dụng bản đồ", Toast.LENGTH_SHORT).show();
+                                                }
+                                            });
+                                        }
+
+                                        if (itemCards[shown] != null) {
+                                            itemCards[shown].setVisibility(View.VISIBLE);
+                                        }
+                                        shown++;
                                     }
                                 }
                             }
@@ -442,12 +704,10 @@ public class DecideActivity extends AppCompatActivity {
 
                         if (aiSuggestedDishes.isEmpty()) {
                             if (containerAiResults != null) containerAiResults.setVisibility(View.GONE);
-                            Toast.makeText(DecideActivity.this, "AI chưa trả về gợi ý phù hợp. Vui lòng thử mô tả khác!", Toast.LENGTH_SHORT).show();
+                            Toast.makeText(DecideActivity.this, "AI chưa trả về gợi ý phù hợp. Vui lòng thử lại!", Toast.LENGTH_SHORT).show();
                         } else {
                             if (containerAiResults != null) containerAiResults.setVisibility(View.VISIBLE);
-                            ((androidx.core.widget.NestedScrollView) dialogView).post(
-                                    () -> ((androidx.core.widget.NestedScrollView) dialogView).fullScroll(View.FOCUS_DOWN));
-                            Toast.makeText(DecideActivity.this, "Đã gợi ý " + aiSuggestedDishes.size() + " món ngon!", Toast.LENGTH_SHORT).show();
+                            Toast.makeText(DecideActivity.this, "Đã gợi ý " + aiSuggestedDishes.size() + " quán và món ngon!", Toast.LENGTH_SHORT).show();
                         }
                     }
 
@@ -455,7 +715,7 @@ public class DecideActivity extends AppCompatActivity {
                     public void onFailure(@NonNull Call<FoodDecideResponse> call, @NonNull Throwable t) {
                         btnCallGemini.setEnabled(true);
                         if (pbAiLoading != null) pbAiLoading.setVisibility(View.GONE);
-                        if (tvBtnCallGemini != null) tvBtnCallGemini.setText("Nhận món ăn");
+                        if (tvBtnCallGemini != null) tvBtnCallGemini.setText("Tìm quán và món ngon");
                         if (!isFinishing() && !isDestroyed()) {
                             if (containerAiResults != null) containerAiResults.setVisibility(View.GONE);
                             Toast.makeText(DecideActivity.this, "Không thể kết nối dịch vụ gợi ý AI.", Toast.LENGTH_SHORT).show();
