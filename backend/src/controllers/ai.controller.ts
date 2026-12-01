@@ -4,6 +4,7 @@ import { successResponse, errorResponse } from '../utils/response';
 import { parsePositiveInt } from '../utils/http';
 import { AuthRequest } from '../middlewares/auth.middleware';
 import { logActivity } from '../utils/audit';
+import { findNearbyPlaces } from '../utils/places';
 
 interface GeminiCallResult {
   suggestions: any[] | null;
@@ -491,6 +492,18 @@ YÊU CẦU ĐỊNH DẠNG: Trả về DUY NHẤT một khối mã JSON \`\`\`jso
       estimatedPrice: sanitizeNoParentheses(d.formattedPrice),
       mapsUrl: `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(d.storeUser.fullName)}`,
     }));
+  }
+
+  // Vị trí chỉ dùng để tìm quán lúc này, không lưu vào DB
+  const { lat, lng } = req.body;
+  const origin =
+    lat != null && lng != null && Math.abs(Number(lat)) <= 90 && Math.abs(Number(lng)) <= 180
+      ? { lat: Number(lat), lng: Number(lng) }
+      : null;
+  if (origin && suggestions) {
+    suggestions = await Promise.all(
+      suggestions.map(async (s) => ({ ...s, places: await findNearbyPlaces(s.dishName, origin) })),
+    );
   }
 
   let requestId: number | null = null;

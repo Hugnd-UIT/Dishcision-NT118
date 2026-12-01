@@ -376,7 +376,7 @@ export async function getStoreDetail(req: AuthRequest, res: Response): Promise<v
     address: restaurantUser.storeProfile?.address || '',
     openHours: restaurantUser.storeProfile?.openHours || '',
     isOpen: restaurantUser.storeProfile?.isOpen ?? true,
-    rating: restaurantUser.storeProfile?.rating ?? avgReviewRating,
+    rating: reviews.length > 0 ? avgReviewRating : restaurantUser.storeProfile?.rating ?? 0,
     highlightDish: restaurantUser.storeProfile?.highlightDish || restaurantUser.dishes[0]?.name || '',
     dishPrice: restaurantUser.storeProfile?.dishPrice || restaurantUser.dishes[0]?.formattedPrice || '',
     dishDescription: restaurantUser.storeProfile?.dishDescription || restaurantUser.dishes[0]?.description || '',

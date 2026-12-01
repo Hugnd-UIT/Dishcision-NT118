@@ -2,6 +2,11 @@ package com.example.dishcision;
 
 import android.content.Context;
 import android.graphics.Typeface;
+import android.text.Layout;
+import android.text.SpannableStringBuilder;
+import android.text.Spanned;
+import android.text.TextUtils;
+import android.text.style.ForegroundColorSpan;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -19,6 +24,8 @@ import java.util.Locale;
 /** Dựng thẻ đánh giá dùng chung cho trang quán và hồ sơ quán. */
 public final class ReviewCardHelper {
     private ReviewCardHelper() {}
+
+    private static final int COLLAPSED_LINES = 3;
 
     private static int dp(Context ctx, int v) {
         return (int) TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, ctx.getResources().getDisplayMetrics());
@@ -80,9 +87,15 @@ public final class ReviewCardHelper {
 
         TextView tvMeta = new TextView(ctx);
         String timeStr = MyPostsActivity.formatTime(rev.createdAt);
-        tvMeta.setText(rev.rating + " sao" + (!timeStr.isEmpty() ? " • " + timeStr : ""));
+        // 5 sao ★: sao đã chấm tô vàng, phần còn lại xám
+        int stars = Math.max(0, Math.min(5, rev.rating));
+        SpannableStringBuilder meta = new SpannableStringBuilder("★★★★★");
+        meta.setSpan(new ForegroundColorSpan(0xFFF5A623), 0, stars, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        meta.setSpan(new ForegroundColorSpan(0xFFD0D5DD), stars, 5, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        if (!timeStr.isEmpty()) meta.append(" • " + timeStr);
+        tvMeta.setText(meta);
         tvMeta.setTextColor(ContextCompat.getColor(ctx, R.color.text_gray));
-        tvMeta.setTextSize(11f);
+        tvMeta.setTextSize(13f);
 
         metaCol.addView(tvAuthor);
         metaCol.addView(tvMeta);
@@ -98,7 +111,50 @@ public final class ReviewCardHelper {
             tvBody.setText(rev.content.trim());
             tvBody.setTextColor(ContextCompat.getColor(ctx, R.color.text_dark));
             tvBody.setTextSize(13f);
+            tvBody.setMaxLines(COLLAPSED_LINES);
+            tvBody.setEllipsize(TextUtils.TruncateAt.END);
             card.addView(tvBody);
+
+            TextView tvMore = new TextView(ctx);
+            LinearLayout.LayoutParams mParams = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            mParams.topMargin = dp(ctx, 4);
+            tvMore.setLayoutParams(mParams);
+            tvMore.setText("Xem thêm");
+            tvMore.setTextColor(ContextCompat.getColor(ctx, R.color.primary));
+            tvMore.setTextSize(12f);
+            tvMore.setVisibility(View.GONE);
+            card.addView(tvMore);
+
+            // chỉ hiện "Xem thêm" khi nội dung thật sự bị cắt
+            tvBody.post(() -> {
+                Layout l = tvBody.getLayout();
+                if (l != null && l.getEllipsisCount(l.getLineCount() - 1) > 0) tvMore.setVisibility(View.VISIBLE);
+            });
+
+            card.setOnClickListener(v -> {
+                boolean expand = tvBody.getMaxLines() == COLLAPSED_LINES;
+                if (expand && tvMore.getVisibility() != View.VISIBLE) return; // không bị cắt: không có gì để mở
+                tvBody.setMaxLines(expand ? Integer.MAX_VALUE : COLLAPSED_LINES);
+                tvMore.setText(expand ? "Thu gọn" : "Xem thêm");
+                if (expand) tvMore.setVisibility(View.VISIBLE);
+                else tvBody.post(() -> {
+                    Layout l = tvBody.getLayout();
+                    tvMore.setVisibility(l != null && l.getEllipsisCount(l.getLineCount() - 1) > 0 ? View.VISIBLE : View.GONE);
+                });
+            });
+        }
+
+        // ảnh kèm đánh giá: ảnh đầu to, đủ rộng để xem
+        if (rev.images != null && !rev.images.isEmpty() && !TextUtils.isEmpty(rev.images.get(0).imageUrl)) {
+            ImageView imgPhoto = new ImageView(ctx);
+            LinearLayout.LayoutParams pParams = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, dp(ctx, 180));
+            pParams.topMargin = dp(ctx, 8);
+            imgPhoto.setLayoutParams(pParams);
+            imgPhoto.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            ImageLoader.loadImage(imgPhoto, rev.images.get(0).imageUrl);
+            card.addView(imgPhoto);
         }
 
         return card;
