@@ -15,6 +15,7 @@ interface GeminiCallResult {
   };
   latencyMs: number;
   isFormatValid: boolean;
+  modelName?: string;
 }
 
 interface NearbyPlace {
@@ -187,7 +188,6 @@ async function callGeminiAI(prompt: string, useSearchGrounding: boolean = false)
     };
   }
 
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`;
   const requestBody: any = {
     contents: [{ parts: [{ text: prompt }] }],
     generationConfig: {
@@ -201,45 +201,50 @@ async function callGeminiAI(prompt: string, useSearchGrounding: boolean = false)
     requestBody.generationConfig.responseMimeType = 'application/json';
   }
 
+  const fallbackModels = ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-flash-latest'];
   let lastData: any = null;
-  const maxAttempts = 2;
+  let succeededModel: string | undefined;
 
-  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-    try {
-      const response = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(requestBody),
-      });
+  for (const model of fallbackModels) {
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
+    const maxAttempts = 2;
+    let modelSuccess = false;
 
-      if (!response.ok) {
-        console.error(`[AI] Gemini API error, attempt ${attempt}/${maxAttempts}: ${response.status} ${response.statusText}`);
-        if (attempt < maxAttempts && (response.status === 503 || response.status === 429)) {
-          await new Promise((resolve) => setTimeout(resolve, 1500));
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      try {
+        const response = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(requestBody),
+        });
+
+        if (!response.ok) {
+          console.error(`[AI] Gemini ${model} error, attempt ${attempt}/${maxAttempts}: ${response.status} ${response.statusText}`);
+          if (response.status === 429 || response.status === 404) {
+            break;
+          }
+          if (attempt < maxAttempts && response.status === 503) {
+            await new Promise((resolve) => setTimeout(resolve, 1000));
+            continue;
+          }
+          break;
+        }
+
+        lastData = await response.json();
+        succeededModel = model;
+        modelSuccess = true;
+        break;
+      } catch (fetchError) {
+        console.error(`[AI] Call to Gemini ${model} failed, attempt ${attempt}/${maxAttempts}:`, fetchError);
+        if (attempt < maxAttempts) {
+          await new Promise((resolve) => setTimeout(resolve, 1000));
           continue;
         }
-        return {
-          suggestions: null,
-          usageMetadata: { promptTokenCount: 0, candidatesTokenCount: 0, totalTokenCount: 0 },
-          latencyMs: Date.now() - startTime,
-          isFormatValid: false,
-        };
       }
+    }
 
-      lastData = await response.json();
+    if (modelSuccess && lastData) {
       break;
-    } catch (fetchError) {
-      console.error(`[AI] Call to Gemini failed, attempt ${attempt}/${maxAttempts}:`, fetchError);
-      if (attempt < maxAttempts) {
-        await new Promise((resolve) => setTimeout(resolve, 1500));
-        continue;
-      }
-      return {
-        suggestions: null,
-        usageMetadata: { promptTokenCount: 0, candidatesTokenCount: 0, totalTokenCount: 0 },
-        latencyMs: Date.now() - startTime,
-        isFormatValid: false,
-      };
     }
   }
 
@@ -250,6 +255,7 @@ async function callGeminiAI(prompt: string, useSearchGrounding: boolean = false)
       usageMetadata: { promptTokenCount: 0, candidatesTokenCount: 0, totalTokenCount: 0 },
       latencyMs: Date.now() - startTime,
       isFormatValid: false,
+      modelName: succeededModel,
     };
   }
 
@@ -287,6 +293,7 @@ async function callGeminiAI(prompt: string, useSearchGrounding: boolean = false)
     usageMetadata,
     latencyMs: Date.now() - startTime,
     isFormatValid,
+    modelName: succeededModel,
   };
 }
 
@@ -418,6 +425,7 @@ YÊU CẦU ĐỊNH DẠNG: Trả về DUY NHẤT một khối mã JSON \`\`\`jso
   };
 
   if (aiResult.suggestions && aiResult.suggestions.length > 0) {
+    modelUsed = aiResult.modelName || 'gemini-2.5-flash';
     suggestions = aiResult.suggestions.slice(0, 3).map((item, idx) => {
       const pLat = typeof item.lat === 'number' ? item.lat : (parseFloat(String(item.lat)) || parsedLat);
       const pLng = typeof item.lng === 'number' ? item.lng : (parseFloat(String(item.lng)) || parsedLng);
