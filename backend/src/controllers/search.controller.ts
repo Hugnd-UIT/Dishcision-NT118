@@ -217,7 +217,10 @@ export async function getTrending(_req: Request, res: Response): Promise<void> {
         author: { accountStatus: 'Active' },
         createdAt: { gte: new Date(Date.now() - 30 * 24 * 60 * 60 * 1000) },
       },
-      select: { hashtags: true, likesCount: true, commentsCount: true },
+      select: {
+        hashtags: true,
+        _count: { select: { likes: true, comments: true } },
+      },
     }),
     prisma.dish.findMany({
       where: { storeUser: { accountStatus: 'Active' } },
@@ -228,7 +231,9 @@ export async function getTrending(_req: Request, res: Response): Promise<void> {
 
   const tagScore: Record<string, number> = {};
   posts.forEach((p) => {
-    const engagementWeight = 1 + (p.likesCount || 0) * 0.5 + (p.commentsCount || 0) * 1.0;
+    const likes = p._count?.likes || 0;
+    const comments = p._count?.comments || 0;
+    const engagementWeight = 1 + likes * 0.5 + comments * 1.0;
     p.hashtags.forEach((tag) => {
       tagScore[tag] = (tagScore[tag] || 0) + engagementWeight;
     });

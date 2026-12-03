@@ -3,6 +3,7 @@ import { prisma } from '../config/prisma';
 import { delCache, delCacheByPattern } from '../config/redis';
 import { successResponse, paginatedResponse, errorResponse } from '../utils/response';
 import { AuthRequest } from '../middlewares/auth.middleware';
+import { hashPassword } from '../utils/auth';
 import { formatUserPrivate, resolveAvatarUrl } from './user.controller';
 import { formatPost, POST_INCLUDE } from './post.controller';
 import { AccountStatus, Role, PostStatus, ReportStatus, ReportPriority, AuditTargetType, Prisma } from '@prisma/client';
@@ -61,6 +62,150 @@ export async function listUsers(req: AuthRequest, res: Response): Promise<void> 
   ]);
 
   paginatedResponse(res, users.map(formatUserPrivate), { page, limit, total });
+}
+
+function mapWebAdminRoleToPrisma(roleInput?: string): Role {
+  const normalized = (roleInput || '').trim().toLowerCase();
+  if (normalized === 'admin' || normalized === 'superadmin') return Role.Admin;
+  if (normalized === 'manager' || normalized === 'restaurantaccount' || normalized === 'storeowner') {
+    return Role.RestaurantAccount;
+  }
+  return Role.User;
+}
+
+// ── POST /admin/users ─────────────────────
+export async function createUserAdmin(req: AuthRequest, res: Response): Promise<void> {
+  const { fullName, username, email, password, role, city } = req.body;
+
+  const cleanEmail = String(email || '').trim().toLowerCase();
+  const cleanUsername = String(username || '').trim();
+  const cleanFullName = String(fullName || '').trim() || cleanUsername;
+  const cleanPassword = String(password || '').trim();
+
+  if (!cleanEmail || !cleanUsername || !cleanPassword) {
+    errorResponse(res, 'Vui lòng nhập đầy đủ username, email và mật khẩu', 400);
+    return;
+  }
+
+  const existing = await prisma.user.findFirst({
+    where: {
+      OR: [
+        { email: { equals: cleanEmail, mode: 'insensitive' } },
+        { username: { equals: cleanUsername, mode: 'insensitive' } },
+      ],
+    },
+  });
+  if (existing) {
+    errorResponse(res, 'Email hoặc username đã tồn tại trong hệ thống', 409);
+    return;
+  }
+
+  const passwordHash = await hashPassword(cleanPassword);
+  const prismaRole = mapWebAdminRoleToPrisma(role);
+
+  const created = await prisma.user.create({
+    data: {
+      username: cleanUsername,
+      email: cleanEmail,
+      fullName: cleanFullName,
+      passwordHash,
+      role: prismaRole,
+      city: city ? String(city).trim() : null,
+      accountStatus: AccountStatus.Active,
+    },
+    include: { _count: { select: { followers: true, following: true } } },
+  });
+
+  const actor = await getAdminActorInfo(req);
+  await prisma.auditLog.create({
+    data: {
+      adminId: actor.adminId,
+      actorUsername: actor.actorUsername,
+      actorRole: actor.actorRole,
+      action: 'CREATE_USER_ADMIN',
+      targetType: AuditTargetType.User,
+      targetId: created.id,
+      details: `Admin tạo mới tài khoản ${created.username} (${created.role})`,
+      ipAddress: req.ip || null,
+    },
+  });
+
+  await Promise.all([delCache('admin:dashboard-stats'), delCacheByPattern('admin:users*')]);
+  successResponse(res, formatUserPrivate(created), 'Tạo người dùng thành công', 201);
+}
+
+// ── PUT /admin/users/:userId ──────────────
+export async function updateUserAdmin(req: AuthRequest, res: Response): Promise<void> {
+  const userId = parseInt(req.params.userId, 10);
+  if (isNaN(userId)) {
+    errorResponse(res, 'Invalid userId', 400);
+    return;
+  }
+
+  const existingUser = await prisma.user.findUnique({ where: { id: userId } });
+  if (!existingUser) {
+    errorResponse(res, 'Không tìm thấy người dùng', 404);
+    return;
+  }
+
+  const { fullName, username, email, password, role, city } = req.body;
+  const updateData: Prisma.UserUpdateInput = {};
+
+  if (typeof fullName === 'string' && fullName.trim()) {
+    updateData.fullName = fullName.trim();
+  }
+  if (typeof username === 'string' && username.trim() && username.trim() !== existingUser.username) {
+    const dupUsername = await prisma.user.findFirst({
+      where: { username: { equals: username.trim(), mode: 'insensitive' }, id: { not: userId } },
+    });
+    if (dupUsername) {
+      errorResponse(res, 'Username đã được sử dụng', 409);
+      return;
+    }
+    updateData.username = username.trim();
+  }
+  if (typeof email === 'string' && email.trim() && email.trim().toLowerCase() !== existingUser.email.toLowerCase()) {
+    const dupEmail = await prisma.user.findFirst({
+      where: { email: { equals: email.trim(), mode: 'insensitive' }, id: { not: userId } },
+    });
+    if (dupEmail) {
+      errorResponse(res, 'Email đã được sử dụng', 409);
+      return;
+    }
+    updateData.email = email.trim().toLowerCase();
+  }
+  if (typeof role === 'string' && role.trim()) {
+    updateData.role = mapWebAdminRoleToPrisma(role);
+  }
+  if (typeof city === 'string') {
+    updateData.city = city.trim() || null;
+  }
+  if (typeof password === 'string' && password.trim().length > 0) {
+    updateData.passwordHash = await hashPassword(password.trim());
+  }
+
+  const updated = await prisma.user.update({
+    where: { id: userId },
+    data: updateData,
+    include: { _count: { select: { followers: true, following: true } } },
+  });
+
+  const actor = await getAdminActorInfo(req);
+  await prisma.auditLog.create({
+    data: {
+      adminId: actor.adminId,
+      actorUsername: actor.actorUsername,
+      actorRole: actor.actorRole,
+      action: 'UPDATE_USER_ADMIN',
+      targetType: AuditTargetType.User,
+      targetId: userId,
+      details: `Admin cập nhật thông tin tài khoản ${updated.username}`,
+      ipAddress: req.ip || null,
+    },
+  });
+
+  await Promise.all([delCache('admin:dashboard-stats'), delCacheByPattern('admin:users*')]);
+  successResponse(res, formatUserPrivate(updated), 'Cập nhật người dùng thành công');
 }
 
 // ── PATCH /admin/users/:userId/status ─────

@@ -2,6 +2,8 @@ import { Router } from 'express';
 import {
   getDashboardStats,
   listUsers,
+  createUserAdmin,
+  updateUserAdmin,
   updateUserStatus,
   warnUser,
   listPosts,
@@ -44,6 +46,8 @@ router.delete('/posts/:postId', deletePostAdmin);
 
 // User Management (accessible from web-admin)
 router.get('/users', listUsers);
+router.post('/users', createUserAdmin);
+router.put('/users/:userId', updateUserAdmin);
 router.patch('/users/:userId/status', updateUserStatus);
 router.post('/users/:userId/verify', verifyUser);
 

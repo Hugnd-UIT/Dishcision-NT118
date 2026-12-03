@@ -1,9 +1,12 @@
 'use client'
 
+import { useState } from 'react'
 import { z } from 'zod'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
-import { showSubmittedData } from '@/lib/show-submitted-data'
+import { useQueryClient } from '@tanstack/react-query'
+import { toast } from 'sonner'
+import { useAuthStore } from '@/stores/auth-store'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -105,6 +108,9 @@ export function UsersActionDialog({
   onOpenChange,
 }: UserActionDialogProps) {
   const isEdit = !!currentRow
+  const [isSubmitting, setIsSubmitting] = useState(false)
+  const queryClient = useQueryClient()
+  const { auth } = useAuthStore()
   const form = useForm<UserForm>({
     resolver: zodResolver(formSchema),
     defaultValues: isEdit
@@ -127,10 +133,52 @@ export function UsersActionDialog({
         },
   })
 
-  const onSubmit = (values: UserForm) => {
-    form.reset()
-    showSubmittedData(values)
-    onOpenChange(false)
+  const onSubmit = async (values: UserForm) => {
+    setIsSubmitting(true)
+    try {
+      const fullName = `${values.firstName} ${values.lastName}`.trim()
+      const payload: Record<string, string> = {
+        fullName,
+        username: values.username.trim(),
+        email: values.email.trim(),
+        role: values.role,
+        city: values.phoneNumber.trim(),
+      }
+      if (values.password) {
+        payload.password = values.password
+      }
+
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+      }
+      if (auth.accessToken) {
+        headers['Authorization'] = `Bearer ${auth.accessToken}`
+      }
+
+      const url = isEdit ? `/api/v1/admin/users/${currentRow.id}` : '/api/v1/admin/users'
+      const method = isEdit ? 'PUT' : 'POST'
+
+      const res = await fetch(url, {
+        method,
+        headers,
+        body: JSON.stringify(payload),
+      })
+      const json = await res.json()
+      if (!res.ok || !json.success) {
+        throw new Error(json.message || 'Không thể lưu thông tin người dùng')
+      }
+
+      await queryClient.invalidateQueries({ queryKey: ['admin-users'] })
+      await queryClient.invalidateQueries({ queryKey: ['dashboard-stats'] })
+      toast.success(isEdit ? 'Cập nhật người dùng thành công!' : 'Thêm người dùng mới thành công!')
+      form.reset()
+      onOpenChange(false)
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Có lỗi xảy ra khi lưu người dùng'
+      toast.error(msg)
+    } finally {
+      setIsSubmitting(false)
+    }
   }
 
   const isPasswordTouched = !!form.formState.dirtyFields.password
@@ -316,8 +364,8 @@ export function UsersActionDialog({
           </Form>
         </div>
         <DialogFooter>
-          <Button type='submit' form='user-form'>
-            Save changes
+          <Button type='submit' form='user-form' disabled={isSubmitting}>
+            {isSubmitting ? 'Đang lưu...' : 'Save changes'}
           </Button>
         </DialogFooter>
       </DialogContent>

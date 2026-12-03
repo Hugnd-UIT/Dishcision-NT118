@@ -7,7 +7,7 @@ import { Loader2, LogIn } from 'lucide-react'
 import { toast } from 'sonner'
 import { IconFacebook, IconGithub } from '@/assets/brand-icons'
 import { useAuthStore } from '@/stores/auth-store'
-import { sleep, cn } from '@/lib/utils'
+import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import {
   Form,
@@ -51,34 +51,57 @@ export function UserAuthForm({
     },
   })
 
-  function onSubmit(data: z.infer<typeof formSchema>) {
+  async function onSubmit(data: z.infer<typeof formSchema>) {
     setIsLoading(true)
 
-    toast.promise(sleep(2000), {
-      loading: 'Signing in...',
-      success: () => {
-        setIsLoading(false)
+    try {
+      const res = await fetch('/api/v1/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: data.email.trim(),
+          password: data.password,
+        }),
+      })
+      const json = await res.json()
 
-        // Mock successful authentication with expiry computed at success time
-        const mockUser = {
-          accountNo: 'ACC001',
-          email: data.email,
-          role: ['user'],
-          exp: Date.now() + 24 * 60 * 60 * 1000, // 24 hours from now
-        }
+      if (!res.ok || !json.success) {
+        throw new Error(json.message || 'Email hoặc mật khẩu không đúng.')
+      }
 
-        // Set user and access token
-        auth.setUser(mockUser)
-        auth.setAccessToken('mock-access-token')
+      if (json.data?.requiresTwoFactor) {
+        toast.info(json.message || 'Tài khoản đang bật 2FA, vui lòng xác thực OTP.')
+        navigate({ to: '/otp', replace: true })
+        return
+      }
 
-        // Redirect to the stored location or default to dashboard
-        const targetPath = redirectTo || '/'
-        navigate({ to: targetPath, replace: true })
+      const apiUser = json.data?.user
+      const accessToken = json.data?.accessToken || json.accessToken || json.token
+      if (!accessToken || !apiUser) {
+        throw new Error('Phản hồi đăng nhập không hợp lệ.')
+      }
 
-        return `Welcome back, ${data.email}!`
-      },
-      error: 'Error',
-    })
+      if (apiUser.role !== 'Admin') {
+        throw new Error('Tài khoản này không có quyền quản trị Admin.')
+      }
+
+      auth.setUser({
+        accountNo: String(apiUser.userId || apiUser.id || 'ADMIN'),
+        email: apiUser.email || data.email,
+        role: [apiUser.role || 'Admin'],
+        exp: Date.now() + 24 * 60 * 60 * 1000,
+      })
+      auth.setAccessToken(accessToken)
+
+      toast.success(`Chào mừng trở lại, ${apiUser.fullName || apiUser.email}!`)
+      const targetPath = redirectTo || '/'
+      navigate({ to: targetPath, replace: true })
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Đăng nhập thất bại.'
+      toast.error(msg)
+    } finally {
+      setIsLoading(false)
+    }
   }
 
   return (
