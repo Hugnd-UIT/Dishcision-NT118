@@ -208,6 +208,45 @@ export async function updateUserAdmin(req: AuthRequest, res: Response): Promise<
   successResponse(res, formatUserPrivate(updated), 'Cập nhật người dùng thành công');
 }
 
+// ── DELETE /admin/users/:userId ───────────
+export async function deleteUserAdmin(req: AuthRequest, res: Response): Promise<void> {
+  const userId = parseInt(req.params.userId, 10);
+  if (isNaN(userId)) {
+    errorResponse(res, 'Invalid userId', 400);
+    return;
+  }
+
+  if (req.user?.userId === userId) {
+    errorResponse(res, 'Không thể tự xóa tài khoản đang đăng nhập', 400);
+    return;
+  }
+
+  const existingUser = await prisma.user.findUnique({ where: { id: userId } });
+  if (!existingUser) {
+    errorResponse(res, 'Không tìm thấy người dùng', 404);
+    return;
+  }
+
+  await prisma.user.delete({ where: { id: userId } });
+
+  const actor = await getAdminActorInfo(req);
+  await prisma.auditLog.create({
+    data: {
+      adminId: actor.adminId,
+      actorUsername: actor.actorUsername,
+      actorRole: actor.actorRole,
+      action: 'DELETE_USER_ADMIN',
+      targetType: AuditTargetType.User,
+      targetId: userId,
+      details: `Admin đã xóa tài khoản ${existingUser.username} (${existingUser.email})`,
+      ipAddress: req.ip || null,
+    },
+  });
+
+  await Promise.all([delCache('admin:dashboard-stats'), delCacheByPattern('admin:users*')]);
+  successResponse(res, null, 'Đã xóa người dùng thành công');
+}
+
 // ── PATCH /admin/users/:userId/status ─────
 
 export async function updateUserStatus(req: AuthRequest, res: Response): Promise<void> {

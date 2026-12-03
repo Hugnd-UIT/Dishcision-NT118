@@ -4,6 +4,7 @@ import {
   listUsers,
   createUserAdmin,
   updateUserAdmin,
+  deleteUserAdmin,
   updateUserStatus,
   warnUser,
   listPosts,
@@ -48,6 +49,7 @@ router.delete('/posts/:postId', deletePostAdmin);
 router.get('/users', listUsers);
 router.post('/users', createUserAdmin);
 router.put('/users/:userId', updateUserAdmin);
+router.delete('/users/:userId', deleteUserAdmin);
 router.patch('/users/:userId/status', updateUserStatus);
 router.post('/users/:userId/verify', verifyUser);
 

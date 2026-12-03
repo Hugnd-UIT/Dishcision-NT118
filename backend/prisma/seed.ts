@@ -82,37 +82,51 @@ async function main() {
     await prisma.post.deleteMany({});
   }
 
-  const adminPasswordHash = await bcrypt.hash('Admin@123456', 12);
+  const quangPasswordHash = await bcrypt.hash('Quang@123456', 12);
+  const hungPasswordHash = await bcrypt.hash('Hung@123456', 12);
+  const tienPasswordHash = await bcrypt.hash('Tien@123456', 12);
   const userPasswordHash = await bcrypt.hash('Password@123', 12);
 
   const adminQuang = await ensureSampleUser({
     username: 'quang',
     email: 'quang@dishcision.com',
-    passwordHash: adminPasswordHash,
+    passwordHash: quangPasswordHash,
     fullName: 'Quang',
     role: Role.Admin,
     avatarUrl: '/uploads/images/sample-avatar-admin.jpg',
     bio: 'Quản trị viên Dishcision Quang',
   });
+  await prisma.user.update({
+    where: { id: adminQuang.id },
+    data: { passwordHash: quangPasswordHash, role: Role.Admin },
+  });
 
   const adminHung = await ensureSampleUser({
     username: 'hung',
     email: 'hung@dishcision.com',
-    passwordHash: adminPasswordHash,
+    passwordHash: hungPasswordHash,
     fullName: 'Hưng',
     role: Role.Admin,
     avatarUrl: '/uploads/images/sample-avatar-admin.jpg',
     bio: 'Quản trị viên Dishcision Hưng',
   });
+  await prisma.user.update({
+    where: { id: adminHung.id },
+    data: { passwordHash: hungPasswordHash, role: Role.Admin },
+  });
 
   const adminTien = await ensureSampleUser({
     username: 'tien',
     email: 'tien@dishcision.com',
-    passwordHash: adminPasswordHash,
+    passwordHash: tienPasswordHash,
     fullName: 'Tiến',
     role: Role.Admin,
     avatarUrl: '/uploads/images/sample-avatar-admin.jpg',
     bio: 'Quản trị viên Dishcision Tiến',
+  });
+  await prisma.user.update({
+    where: { id: adminTien.id },
+    data: { passwordHash: tienPasswordHash, role: Role.Admin },
   });
 
   const admin = adminQuang;

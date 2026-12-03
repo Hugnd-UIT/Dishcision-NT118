@@ -1,10 +1,12 @@
 'use client'
 
 import { useState } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import { type Table } from '@tanstack/react-table'
 import { AlertTriangle } from 'lucide-react'
 import { toast } from 'sonner'
-import { sleep } from '@/lib/utils'
+import { useAuthStore } from '@/stores/auth-store'
+import { type User } from '../data/schema'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -24,6 +26,8 @@ export function UsersMultiDeleteDialog<TData>({
   table,
 }: UserMultiDeleteDialogProps<TData>) {
   const [value, setValue] = useState('')
+  const queryClient = useQueryClient()
+  const { auth } = useAuthStore()
 
   const selectedRows = table.getFilteredSelectedRowModel().rows
 
@@ -35,16 +39,36 @@ export function UsersMultiDeleteDialog<TData>({
 
     onOpenChange(false)
 
-    toast.promise(sleep(2000), {
-      loading: 'Deleting users...',
+    const headers: Record<string, string> = {}
+    if (auth.accessToken) {
+      headers['Authorization'] = `Bearer ${auth.accessToken}`
+    }
+
+    const deleteAll = Promise.all(
+      selectedRows.map(async (row) => {
+        const user = row.original as User
+        const res = await fetch(`/api/v1/admin/users/${user.id}`, {
+          method: 'DELETE',
+          headers,
+        })
+        const json = await res.json()
+        if (!res.ok || !json.success) {
+          throw new Error(json.message || `Không thể xóa @${user.username}`)
+        }
+      })
+    )
+
+    toast.promise(deleteAll, {
+      loading: 'Đang xóa người dùng...',
       success: () => {
         setValue('')
         table.resetRowSelection()
-        return `Deleted ${selectedRows.length} ${
-          selectedRows.length > 1 ? 'users' : 'user'
-        }`
+        queryClient.invalidateQueries({ queryKey: ['admin-users'] })
+        queryClient.invalidateQueries({ queryKey: ['dashboard-stats'] })
+        return `Đã xóa ${selectedRows.length} người dùng`
       },
-      error: 'Error',
+      error: (err) =>
+        err instanceof Error ? err.message : 'Có lỗi xảy ra khi xóa người dùng',
     })
   }
 

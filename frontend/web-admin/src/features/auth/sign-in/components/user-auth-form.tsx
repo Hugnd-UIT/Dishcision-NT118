@@ -88,6 +88,7 @@ export function UserAuthForm({
       auth.setUser({
         accountNo: String(apiUser.userId || apiUser.id || 'ADMIN'),
         email: apiUser.email || data.email,
+        fullName: apiUser.fullName || apiUser.username || 'Admin',
         role: [apiUser.role || 'Admin'],
         exp: Date.now() + 24 * 60 * 60 * 1000,
       })

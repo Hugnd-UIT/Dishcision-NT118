@@ -2,10 +2,12 @@ import { create } from 'zustand'
 import { getCookie, setCookie, removeCookie } from '@/lib/cookies'
 
 const ACCESS_TOKEN = 'thisisjustarandomstring'
+const AUTH_USER_KEY = 'dishcision_admin_user'
 
 interface AuthUser {
   accountNo: string
   email: string
+  fullName?: string
   role: string[]
   exp: number
 }
@@ -24,11 +26,25 @@ interface AuthState {
 export const useAuthStore = create<AuthState>()((set) => {
   const cookieState = getCookie(ACCESS_TOKEN)
   const initToken = cookieState ? JSON.parse(cookieState) : ''
+  const userCookie = getCookie(AUTH_USER_KEY)
+  let initUser: AuthUser | null = null
+  try {
+    initUser = userCookie ? JSON.parse(userCookie) : null
+  } catch {
+    initUser = null
+  }
   return {
     auth: {
-      user: null,
+      user: initUser,
       setUser: (user) =>
-        set((state) => ({ ...state, auth: { ...state.auth, user } })),
+        set((state) => {
+          if (user) {
+            setCookie(AUTH_USER_KEY, JSON.stringify(user))
+          } else {
+            removeCookie(AUTH_USER_KEY)
+          }
+          return { ...state, auth: { ...state.auth, user } }
+        }),
       accessToken: initToken,
       setAccessToken: (accessToken) =>
         set((state) => {
@@ -43,6 +59,7 @@ export const useAuthStore = create<AuthState>()((set) => {
       reset: () =>
         set((state) => {
           removeCookie(ACCESS_TOKEN)
+          removeCookie(AUTH_USER_KEY)
           return {
             ...state,
             auth: { ...state.auth, user: null, accessToken: '' },
