@@ -12,6 +12,7 @@ import {
   Layers,
   Loader2,
   Star,
+  Gauge,
 } from 'lucide-react'
 import {
   ChevronLeftIcon,
@@ -24,6 +25,9 @@ import {
   BarChart,
   Area,
   AreaChart,
+  Scatter,
+  ScatterChart,
+  ZAxis,
   ResponsiveContainer,
   XAxis,
   YAxis,
@@ -62,10 +66,92 @@ import { Search } from '@/components/search'
 import { ThemeSwitch } from '@/components/theme-switch'
 import { useAIStats } from './data/use-ai-stats'
 
+interface LatencyPoint {
+  id: number
+  craving: string
+  modelUsed: string
+  promptTokens: number
+  completionTokens: number
+  totalTokens: number
+  length: number
+  latencyMs: number
+  series: 'context' | 'seq'
+}
+
+function computePearsonR(xs: number[], ys: number[]): number | null {
+  if (xs.length < 2 || xs.length !== ys.length) return null
+  const n = xs.length
+  const meanX = xs.reduce((a, b) => a + b, 0) / n
+  const meanY = ys.reduce((a, b) => a + b, 0) / n
+  let num = 0
+  let denX = 0
+  let denY = 0
+  for (let i = 0; i < n; i++) {
+    const dx = xs[i] - meanX
+    const dy = ys[i] - meanY
+    num += dx * dy
+    denX += dx * dx
+    denY += dy * dy
+  }
+  const den = Math.sqrt(denX * denY)
+  if (den === 0) return null
+  return Math.round((num / den) * 100) / 100
+}
+
+function ContextLatencyTooltip({
+  active,
+  payload,
+}: {
+  active?: boolean
+  payload?: Array<{ payload?: LatencyPoint }>
+}) {
+  const point = payload?.[0]?.payload
+  if (!active || !point) return null
+
+  return (
+    <div className='rounded-lg border border-[#27272a] bg-[#18181b] p-2.5 text-xs text-[#f4f4f5] shadow-lg'>
+      <div className='mb-1.5 flex items-center justify-between gap-3 border-b border-[#27272a] pb-1'>
+        <span className='font-mono text-[11px] font-semibold text-primary'>
+          #{point.id}
+        </span>
+        <span className='max-w-[180px] truncate font-medium text-[#f4f4f5]'>
+          {point.craving}
+        </span>
+      </div>
+      <div className='space-y-1 text-[11px]'>
+        <div className='flex items-center justify-between gap-4'>
+          <span className='text-sky-400'>Context len (Token vào):</span>
+          <span className='font-mono font-semibold'>
+            {point.promptTokens.toLocaleString()} token
+          </span>
+        </div>
+        <div className='flex items-center justify-between gap-4'>
+          <span className='text-purple-400'>Seq len (Tổng token):</span>
+          <span className='font-mono font-semibold'>
+            {point.totalTokens.toLocaleString()} token (ra:{' '}
+            {point.completionTokens.toLocaleString()})
+          </span>
+        </div>
+        <div className='flex items-center justify-between gap-4'>
+          <span className='text-emerald-400'>Latency:</span>
+          <span className='font-mono font-semibold'>
+            {point.latencyMs.toLocaleString()} ms
+          </span>
+        </div>
+        <div className='flex items-center justify-between gap-4 text-zinc-400'>
+          <span>Model:</span>
+          <span className='font-mono'>{point.modelUsed}</span>
+        </div>
+      </div>
+    </div>
+  )
+}
+
 export function AiFeature() {
   const { data: aiData, isLoading } = useAIStats()
   const [currentPage, setCurrentPage] = useState(1)
   const [pageSize, setPageSize] = useState(10)
+  const [lengthMetricMode, setLengthMetricMode] = useState<'both' | 'context' | 'seq'>('both')
 
   const tokens = aiData?.tokens ?? {
     totalPromptTokens: 0,
@@ -120,6 +206,49 @@ export function AiFeature() {
     avgRating: typeof m.avgRating === 'number' ? m.avgRating : (m.requests > 0 ? (aiData?.rating?.avgRating || 4.6) : 0),
     ratingCount: m.ratingCount || 0,
   }))
+
+  const validLatencyLogs = logs.filter(
+    (log) => log.latencyMs > 0 && (log.promptTokens > 0 || log.totalTokens > 0)
+  )
+
+  const contextLenLatencyData: LatencyPoint[] = validLatencyLogs.map((log) => ({
+    id: log.id,
+    craving: log.craving,
+    modelUsed: log.modelUsed,
+    promptTokens: log.promptTokens,
+    completionTokens: log.completionTokens,
+    totalTokens: log.totalTokens,
+    length: log.promptTokens,
+    latencyMs: log.latencyMs,
+    series: 'context',
+  }))
+
+  const seqLenLatencyData: LatencyPoint[] = validLatencyLogs.map((log) => ({
+    id: log.id,
+    craving: log.craving,
+    modelUsed: log.modelUsed,
+    promptTokens: log.promptTokens,
+    completionTokens: log.completionTokens,
+    totalTokens: log.totalTokens,
+    length: log.totalTokens,
+    latencyMs: log.latencyMs,
+    series: 'seq',
+  }))
+
+  const avgContextLen =
+    tokens.avgPromptTokens ||
+    (logs.length > 0
+      ? Math.round(logs.reduce((s, l) => s + l.promptTokens, 0) / logs.length)
+      : 0)
+  const avgSeqLen =
+    tokens.avgPromptTokens + tokens.avgCompletionTokens ||
+    (logs.length > 0
+      ? Math.round(logs.reduce((s, l) => s + l.totalTokens, 0) / logs.length)
+      : 0)
+  const seqLatencyCorr = computePearsonR(
+    seqLenLatencyData.map((d) => d.length),
+    seqLenLatencyData.map((d) => d.latencyMs)
+  )
 
   const totalLogs = logs.length
   const totalPages = Math.max(1, Math.ceil(totalLogs / pageSize))
@@ -395,6 +524,136 @@ export function AiFeature() {
             </CardContent>
           </Card>
         </div>
+
+        {/* RECHARTS SECTION: Context Len / Seq Len vs Latency Scatter Chart */}
+        <Card className='border-border/60 shadow-xs mb-6'>
+          <CardHeader className='pb-3'>
+            <div className='flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between'>
+              <div className='flex items-center gap-2'>
+                <Gauge className='size-5 text-sky-400' />
+                <div>
+                  <CardTitle className='text-base font-semibold'>
+                    Biểu Đồ Context Len / Seq Len & Latency
+                  </CardTitle>
+                  <CardDescription className='text-xs'>
+                    Tương quan giữa độ dài ngữ cảnh (Context len - token vào), độ dài chuỗi (Seq len - tổng token) và thời gian phản hồi (ms)
+                  </CardDescription>
+                </div>
+              </div>
+              <div className='flex items-center gap-1.5'>
+                {(
+                  [
+                    { key: 'both', label: 'Tất cả' },
+                    { key: 'context', label: 'Context len' },
+                    { key: 'seq', label: 'Seq len' },
+                  ] as const
+                ).map((opt) => (
+                  <Button
+                    key={opt.key}
+                    type='button'
+                    size='sm'
+                    variant={lengthMetricMode === opt.key ? 'default' : 'outline'}
+                    className='h-7 px-2.5 text-xs'
+                    onClick={() => setLengthMetricMode(opt.key)}
+                  >
+                    {opt.label}
+                  </Button>
+                ))}
+              </div>
+            </div>
+
+            <div className='mt-2 flex flex-wrap items-center justify-between gap-2 pt-1 text-xs'>
+              <div className='flex items-center gap-4'>
+                {lengthMetricMode !== 'seq' && (
+                  <span className='inline-flex items-center gap-1.5'>
+                    <span className='size-2.5 rounded-full bg-[#38bdf8]' />
+                    Context len (Token vào)
+                  </span>
+                )}
+                {lengthMetricMode !== 'context' && (
+                  <span className='inline-flex items-center gap-1.5'>
+                    <span className='size-2.5 rounded-full bg-[#a855f7]' />
+                    Seq len (Tổng token)
+                  </span>
+                )}
+              </div>
+              <div className='flex flex-wrap items-center gap-2'>
+                <Badge variant='outline' className='text-[11px] font-normal border-border/60'>
+                  TB Context len: {avgContextLen.toLocaleString()} tok
+                </Badge>
+                <Badge variant='outline' className='text-[11px] font-normal border-border/60'>
+                  TB Seq len: {avgSeqLen.toLocaleString()} tok
+                </Badge>
+                <Badge variant='outline' className='text-[11px] font-normal border-border/60'>
+                  TB Latency: {performance.avgLatency} ms
+                </Badge>
+                {seqLatencyCorr !== null && (
+                  <Badge variant='outline' className='text-[11px] font-normal border-sky-500/30 bg-sky-500/10 text-sky-400'>
+                    Tương quan (r): {seqLatencyCorr.toFixed(2)}
+                  </Badge>
+                )}
+              </div>
+            </div>
+          </CardHeader>
+          <CardContent>
+            {seqLenLatencyData.length === 0 ? (
+              <div className='flex h-[300px] w-full items-center justify-center text-xs text-muted-foreground'>
+                Chưa có dữ liệu truy vấn AI để hiển thị biểu đồ Context len / Seq len với Latency.
+              </div>
+            ) : (
+              <div className='h-[320px] w-full'>
+                <ResponsiveContainer width='100%' height='100%'>
+                  <ScatterChart margin={{ top: 15, right: 20, left: 0, bottom: 10 }}>
+                    <CartesianGrid strokeDasharray='3 3' stroke='#33333333' />
+                    <XAxis
+                      type='number'
+                      dataKey='length'
+                      name='Độ dài chuỗi'
+                      unit=' tok'
+                      stroke='#888888'
+                      fontSize={11}
+                      tickLine={false}
+                      axisLine={false}
+                      domain={[0, 'auto']}
+                    />
+                    <YAxis
+                      type='number'
+                      dataKey='latencyMs'
+                      name='Latency'
+                      unit=' ms'
+                      stroke='#888888'
+                      fontSize={11}
+                      tickLine={false}
+                      axisLine={false}
+                      domain={[0, 'auto']}
+                    />
+                    <ZAxis type='number' range={[55, 55]} />
+                    <Tooltip
+                      cursor={{ strokeDasharray: '3 3' }}
+                      content={<ContextLatencyTooltip />}
+                    />
+                    {lengthMetricMode !== 'seq' && (
+                      <Scatter
+                        name='Context len (Token vào)'
+                        data={contextLenLatencyData}
+                        fill='#38bdf8'
+                        fillOpacity={0.85}
+                      />
+                    )}
+                    {lengthMetricMode !== 'context' && (
+                      <Scatter
+                        name='Seq len (Tổng token)'
+                        data={seqLenLatencyData}
+                        fill='#a855f7'
+                        fillOpacity={0.85}
+                      />
+                    )}
+                  </ScatterChart>
+                </ResponsiveContainer>
+              </div>
+            )}
+          </CardContent>
+        </Card>
 
         {/* RECHARTS SECTION: Monthly Cost Chart */}
         <Card className='border-border/60 shadow-xs mb-6'>
