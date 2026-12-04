@@ -399,6 +399,30 @@ export async function getStoreDetail(req: AuthRequest, res: Response): Promise<v
   successResponse(res, storeInfo, 'Lấy thông tin nhà hàng thành công');
 }
 
+async function fetchPublicStories(blockedIds: number[]) {
+  const storyList = await prisma.story.findMany({
+    where: {
+      ...storyNotExpired(),
+      user: {
+        accountStatus: 'Active',
+        ...(blockedIds.length > 0 ? { id: { notIn: blockedIds } } : {}),
+      },
+    },
+    include: { user: { select: { id: true, fullName: true, avatarUrl: true } } },
+    orderBy: { createdAt: 'desc' },
+    take: 30,
+  });
+
+  return storyList.map((st) => ({
+    id: st.id,
+    userId: st.userId,
+    storeName: st.user.fullName,
+    title: st.caption || st.user.fullName,
+    avatarUrl: resolveAvatarUrl(st.user.avatarUrl || st.mediaUrl),
+    mediaUrl: st.mediaUrl,
+  }));
+}
+
 async function buildRestaurantsPayload(userId: number | undefined, keyword: string, onlyFollowing: boolean) {
   const where: any = { role: 'RestaurantAccount', accountStatus: 'Active' };
   if (keyword) {
@@ -409,6 +433,7 @@ async function buildRestaurantsPayload(userId: number | undefined, keyword: stri
     ];
   }
 
+  const blockedIds = await getBlockedUserIds(userId);
   let followingIds = new Set<number>();
   if (userId) {
     const follows = await prisma.follow.findMany({
@@ -420,26 +445,12 @@ async function buildRestaurantsPayload(userId: number | undefined, keyword: stri
 
   if (onlyFollowing) {
     if (!userId || followingIds.size === 0) {
-      const myStories = userId
-        ? await prisma.story.findMany({
-            where: { userId, ...storyNotExpired() },
-            include: { user: { select: { id: true, fullName: true, avatarUrl: true } } },
-            orderBy: { createdAt: 'desc' },
-            take: 10,
-          })
-        : [];
+      const stories = await fetchPublicStories(blockedIds);
       return {
         newDishesSummary: '0 quán đang theo dõi',
         totalFollowing: 0,
         openStoresCount: 0,
-        stories: myStories.map((st) => ({
-          id: st.id,
-          userId: st.userId,
-          storeName: st.user.fullName,
-          title: st.caption || st.user.fullName,
-          avatarUrl: resolveAvatarUrl(st.user.avatarUrl || st.mediaUrl),
-          mediaUrl: st.mediaUrl,
-        })),
+        stories,
         restaurants: [],
       };
     }
@@ -456,21 +467,11 @@ async function buildRestaurantsPayload(userId: number | undefined, keyword: stri
     orderBy: { id: 'asc' },
   });
 
-  const storeIds = restaurantUsers.map((r) => r.id);
-  const targetStoryUserIds = userId ? Array.from(new Set([...storeIds, userId])) : storeIds;
-
-  const [reviews, storeStories] = await Promise.all([
+  const [reviews, stories] = await Promise.all([
     prisma.review.findMany({
       select: { restaurantName: true },
     }),
-    targetStoryUserIds.length > 0
-      ? prisma.story.findMany({
-          where: { userId: { in: targetStoryUserIds }, ...storyNotExpired() },
-          include: { user: { select: { id: true, fullName: true, avatarUrl: true } } },
-          orderBy: { createdAt: 'desc' },
-          take: 20,
-        })
-      : Promise.resolve([]),
+    fetchPublicStories(blockedIds),
   ]);
 
   const restaurants = restaurantUsers.map((ru) => {
@@ -505,15 +506,6 @@ async function buildRestaurantsPayload(userId: number | undefined, keyword: stri
       })),
     };
   });
-
-  const stories = storeStories.map((st) => ({
-    id: st.id,
-    userId: st.userId,
-    storeName: st.user.fullName,
-    title: st.caption || st.user.fullName,
-    avatarUrl: resolveAvatarUrl(st.user.avatarUrl || st.mediaUrl),
-    mediaUrl: st.mediaUrl,
-  }));
 
   const openCount = restaurants.filter((r) => r.isOpen).length;
   const storesWithNewDishes = restaurants.filter((r) => r.menu.length > 0).length;

@@ -183,10 +183,17 @@ public class StoryActivity extends AppCompatActivity {
     }
 
     private void syncPause() {
-        if (progressAnimator == null) return;
         boolean shouldPause = userPaused || holdPaused || dialogsOpen > 0;
-        if (shouldPause && progressAnimator.isRunning() && !progressAnimator.isPaused()) progressAnimator.pause();
-        else if (!shouldPause && progressAnimator.isPaused()) progressAnimator.resume();
+        if (progressAnimator != null) {
+            if (shouldPause && progressAnimator.isRunning() && !progressAnimator.isPaused()) progressAnimator.pause();
+            else if (!shouldPause && progressAnimator.isPaused()) progressAnimator.resume();
+        }
+        if (musicPlayer != null && musicPrepared) {
+            try {
+                if (shouldPause && musicPlayer.isPlaying()) musicPlayer.pause();
+                else if (!shouldPause && !musicPlayer.isPlaying()) musicPlayer.start();
+            } catch (Exception ignored) { }
+        }
         if (btnStoryPause != null) btnStoryPause.setText(userPaused ? "►" : "||");
     }
 
@@ -416,6 +423,7 @@ public class StoryActivity extends AppCompatActivity {
             {"cool vibes", "track_09_cool_vibes.mp3"}, {"corncob", "track_10_corncob.mp3"}};
     private android.media.MediaPlayer musicPlayer;
     private String currentMusicFile = "";
+    private boolean musicPrepared = false;
 
     /** File nhạc ứng với dòng "🎵 Tên - Nghệ sĩ" trong chú thích; "" nếu không có. */
     static String musicFileFor(String caption) {
@@ -447,7 +455,13 @@ public class StoryActivity extends AppCompatActivity {
                     .setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC).build());
             mp.setDataSource(musicUrl(file));
             mp.setLooping(true);
-            mp.setOnPreparedListener(p -> { if (!isFinishing() && musicPlayer == p) p.start(); });
+            mp.setOnPreparedListener(p -> {
+                if (!isFinishing() && musicPlayer == p) {
+                    musicPrepared = true;
+                    boolean shouldPause = userPaused || holdPaused || dialogsOpen > 0;
+                    if (!shouldPause) p.start();
+                }
+            });
             mp.setOnErrorListener((p, w, e) -> true);
             musicPlayer = mp;
             mp.prepareAsync();
@@ -455,6 +469,7 @@ public class StoryActivity extends AppCompatActivity {
     }
 
     private void stopMusic() {
+        musicPrepared = false;
         if (musicPlayer != null) {
             try { musicPlayer.release(); } catch (Exception ignored) { }
             musicPlayer = null;
