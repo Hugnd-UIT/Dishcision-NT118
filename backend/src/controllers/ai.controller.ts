@@ -171,6 +171,31 @@ export async function fetchNearbyRestaurantsOSM(
   return places.slice(0, 20);
 }
 
+async function reverseGeocodeArea(lat: number, lon: number): Promise<string> {
+  try {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 2500);
+    const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lon}&accept-language=vi`;
+    const resp = await fetch(url, {
+      headers: { 'User-Agent': 'DishcisionApp/1.0 (contact@dishcision.com)' },
+      signal: controller.signal,
+    });
+    clearTimeout(timeoutId);
+    if (!resp.ok) return '';
+    const data: any = await resp.json();
+    const addr = data?.address || {};
+    const parts = [
+      addr.road,
+      addr.suburb || addr.quarter || addr.village || addr.town,
+      addr.city_district || addr.district || addr.county,
+      addr.city || addr.state,
+    ].filter(Boolean);
+    return parts.join(', ');
+  } catch {
+    return '';
+  }
+}
+
 function sanitizeNoParentheses(val: any): string {
   if (val === null || val === undefined) return '';
   return String(val).replace(/[()]/g, '').trim();
@@ -324,43 +349,47 @@ export async function foodDecide(req: AuthRequest, res: Response): Promise<void>
   const targetDish = (foodPreference || craving || 'Món ngon đậm đà').trim();
 
   let candidatePlaces: NearbyPlace[] = [];
+  let areaName = '';
   if (hasGps) {
-    try {
-      candidatePlaces = await fetchNearbyRestaurantsOSM(parsedLat, parsedLng, radiusKm, targetDish);
-    } catch (_e) {
-      candidatePlaces = [];
-    }
+    const [osmResult, geoResult] = await Promise.all([
+      fetchNearbyRestaurantsOSM(parsedLat, parsedLng, radiusKm, targetDish).catch(() => []),
+      reverseGeocodeArea(parsedLat, parsedLng),
+    ]);
+    candidatePlaces = osmResult;
+    areaName = geoResult;
   }
 
   let prompt = '';
-  if (hasGps && candidatePlaces.length > 0) {
-    const candidatesText = candidatePlaces
-      .map(
-        (p, idx) =>
-          `Quán ${idx + 1}: ${p.name} - Khoảng cách: ${p.distanceKm} km${p.address ? ` - Địa chỉ: ${p.address}` : ''}${p.cuisine ? ` - Thể loại: ${p.cuisine}` : ''} - Toạ độ: ${p.lat}, ${p.lng}`
-      )
-      .join('\n');
+  if (hasGps) {
+    const candidatesSection = candidatePlaces.length > 0
+      ? `Dưới đây là danh sách các quán ăn quanh khu vực do bản đồ OpenStreetMap cung cấp:\n${candidatePlaces
+          .map(
+            (p, idx) =>
+              `Quán ${idx + 1}: ${p.name} - Khoảng cách: ${p.distanceKm} km${p.address ? ` - Địa chỉ: ${p.address}` : ''}${p.cuisine ? ` - Thể loại: ${p.cuisine}` : ''} - Toạ độ: ${p.lat}, ${p.lng}`
+          )
+          .join('\n')}`
+      : 'Bản đồ OpenStreetMap chưa có danh sách quán sẵn tại toạ độ này, hãy dùng trực tiếp Google Search để tìm quán thực tế.';
 
     prompt = `Bạn là chuyên gia tư vấn ẩm thực Việt Nam cho ứng dụng Dishcision.
-Người dùng đang ở vị trí toạ độ GPS: ${parsedLat}, ${parsedLng}
+Người dùng đang ở khu vực: ${areaName || 'Gần toạ độ GPS bên dưới'}
+Toạ độ GPS hiện tại: ${parsedLat}, ${parsedLng}
 Bán kính tìm kiếm: ${radiusKm} km quanh vị trí hiện tại.
 Món ăn người dùng yêu cầu: "${targetDish}"
 Tâm trạng hoặc ghi chú thêm: ${mood || craving || 'Tìm quán ngon gần đây'}
 Ngân sách: ${budget || 'Bình dân'}
 Số người cùng ăn: ${companions || 1}
 
-Dưới đây là danh sách các quán ăn quanh khu vực do bản đồ OpenStreetMap cung cấp:
-${candidatesText}
+${candidatesSection}
 
 YÊU CẦU BẮT BUỘC VÀ QUY TẮC KIỂM TRA THỰC ĐƠN THỰC TẾ:
-1. SỬ DỤNG CÔNG CỤ GOOGLE SEARCH để tra cứu thực tế thực đơn và đánh giá của từng quán trong danh sách trên.
-2. XÁC MINH CHẮC CHẮN 100%: Chỉ chọn những quán mà kết quả tìm kiếm XÁC MINH RÕ RÀNG có bán món "${targetDish}".
-3. TUYỆT ĐỐI LOẠI BỎ các quán cà phê, quán nước, quán bán món khác - cấm đoán mò có thể có hoặc có lẽ. Nếu quán không bán món này, HÃY GẠCH TÊN NGAY.
-4. NẾU các quán trong danh sách trên không có quán nào bán món "${targetDish}", hãy dùng Google Search tìm 3 quán bán món "${targetDish}" thực tế gần nhất quanh toạ độ ${parsedLat}, ${parsedLng} trong bán kính ${radiusKm} km.
+1. SỬ DỤNG CÔNG CỤ GOOGLE SEARCH để tra cứu thực tế quán ăn bán món "${targetDish}" tại khu vực "${areaName || `${parsedLat}, ${parsedLng}`}" trong bán kính ${radiusKm} km.
+2. XÁC MINH CHẮC CHẮN 100%: Chỉ chọn những quán CÓ TÊN RIÊNG CỤ THỂ, CÓ THẬT ngoài đời và kết quả tìm kiếm XÁC MINH RÕ RÀNG có bán món "${targetDish}".
+3. TUYỆT ĐỐI CẤM TRẢ VỀ TÊN QUÁN CHUNG CHUNG như "Quán bún chả bình dân", "Quán ăn vặt", "Quán cơm gần đây" hoặc quán cà phê, quán nước không bán món yêu cầu. Phải là TÊN QUÁN THẬT kèm ĐỊA CHỈ THẬT có số nhà, tên đường, phường, quận.
+4. Nếu các quán trong danh sách bản đồ trên không bán món "${targetDish}", hãy dùng Google Search tìm 3 quán thật nổi tiếng hoặc được đánh giá tốt nhất gần khu vực "${areaName || `${parsedLat}, ${parsedLng}`}" đang bán đúng món "${targetDish}".
 5. THÔNG TIN THỰC TẾ BẮT BUỘC TRÍCH XUẤT:
    - dishName: Tên món ăn chính xác có trên thực đơn
-   - restaurantName: Tên quán ăn chính xác
-   - address: Địa chỉ quán
+   - restaurantName: Tên riêng chính xác của quán ăn có thật
+   - address: Địa chỉ đầy đủ số nhà, tên đường, phường, quận của quán
    - distanceKm: Khoảng cách cự ly tính bằng km
    - rating: Điểm số sao đánh giá thật trên internet, ví dụ 4.2 hoặc 4.5
    - reviewCount: Tổng số lượng bài đánh giá thật của khách, ví dụ 150 hoặc 350
@@ -376,8 +405,8 @@ YÊU CẦU ĐỊNH DẠNG: Trả về DUY NHẤT một khối mã JSON \`\`\`jso
 [
   {
     "dishName": "Tên món ăn cụ thể trên menu",
-    "restaurantName": "Tên quán ăn",
-    "address": "Địa chỉ quán",
+    "restaurantName": "Tên riêng chính xác của quán ăn",
+    "address": "Số nhà, tên đường, phường, quận",
     "distanceKm": 1.2,
     "rating": 4.3,
     "reviewCount": 350,
