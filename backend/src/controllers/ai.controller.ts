@@ -427,13 +427,11 @@ YÊU CẦU ĐỊNH DẠNG: Trả về DUY NHẤT một khối mã JSON \`\`\`jso
   if (aiResult.suggestions && aiResult.suggestions.length > 0) {
     modelUsed = aiResult.modelName || 'gemini-2.5-flash';
     suggestions = aiResult.suggestions.slice(0, 3).map((item, idx) => {
-      const pLat = typeof item.lat === 'number' ? item.lat : (parseFloat(String(item.lat)) || parsedLat);
-      const pLng = typeof item.lng === 'number' ? item.lng : (parseFloat(String(item.lng)) || parsedLng);
       const matchedCandidate = candidatePlaces.find(
         (c) => c.name.toLowerCase() === (item.restaurantName || '').toLowerCase()
       );
-      const finalLat = matchedCandidate ? matchedCandidate.lat : (hasGps ? pLat : undefined);
-      const finalLng = matchedCandidate ? matchedCandidate.lng : (hasGps ? pLng : undefined);
+      const finalLat = matchedCandidate ? matchedCandidate.lat : undefined;
+      const finalLng = matchedCandidate ? matchedCandidate.lng : undefined;
       const finalDist = matchedCandidate
         ? matchedCandidate.distanceKm
         : (typeof item.distanceKm === 'number' ? item.distanceKm : (hasGps ? 1.0 : undefined));
@@ -442,19 +440,28 @@ YÊU CẦU ĐỊNH DẠNG: Trả về DUY NHẤT một khối mã JSON \`\`\`jso
       const count = typeof item.reviewCount === 'number' ? item.reviewCount : (typeof item.reviewsCount === 'number' ? item.reviewsCount : 0);
       const bayesianRating = calculateBayesianRating(rawRating, count);
 
+      const cleanRestaurant = sanitizeNoParentheses(item.restaurantName || (matchedCandidate ? matchedCandidate.name : 'Quán ăn gần bạn'));
+      const rawAddress = sanitizeNoParentheses(item.address || matchedCandidate?.address || '');
+      const hasSpecificAddress = Boolean(rawAddress) && !rawAddress.toLowerCase().includes('gần vị trí của bạn');
+
       let mapsUrl = '';
-      if (finalLat && finalLng) {
+      if (hasSpecificAddress && cleanRestaurant && !cleanRestaurant.toLowerCase().includes('quán ăn gần bạn')) {
+        const destQuery = rawAddress.toLowerCase().includes(cleanRestaurant.toLowerCase())
+          ? rawAddress
+          : `${cleanRestaurant}, ${rawAddress}`;
+        mapsUrl = `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(destQuery)}&travelmode=driving`;
+      } else if (finalLat && finalLng) {
         mapsUrl = `https://www.google.com/maps/dir/?api=1&destination=${finalLat},${finalLng}&travelmode=driving`;
       } else {
-        const queryTarget = item.restaurantName || item.dishName || 'quán ăn';
+        const queryTarget = cleanRestaurant || sanitizeNoParentheses(item.dishName) || 'quán ăn';
         mapsUrl = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(queryTarget)}`;
       }
 
       return {
         rank: idx + 1,
         dishName: sanitizeNoParentheses(item.dishName || 'Món ngon gợi ý'),
-        restaurantName: sanitizeNoParentheses(item.restaurantName || (matchedCandidate ? matchedCandidate.name : 'Quán ăn gần bạn')),
-        address: sanitizeNoParentheses(item.address || (matchedCandidate?.address) || 'Gần vị trí của bạn'),
+        restaurantName: cleanRestaurant,
+        address: rawAddress || 'Gần vị trí của bạn',
         distanceKm: finalDist,
         rating: bayesianRating,
         reviewCount: count > 0 ? count : undefined,
