@@ -201,6 +201,70 @@ function sanitizeNoParentheses(val: any): string {
   return String(val).replace(/[()]/g, '').trim();
 }
 
+function extractSuggestionsFromText(rawText: string): any[] | null {
+  if (!rawText) return null;
+
+  const tryParseArray = (candidate: string): any[] | null => {
+    try {
+      const parsed = JSON.parse(candidate);
+      if (Array.isArray(parsed) && parsed.length > 0 && parsed[0]?.dishName) {
+        return parsed;
+      }
+    } catch {
+      return null;
+    }
+    return null;
+  };
+
+  // 1. Ưu tiên bóc nội dung trong khối markdown ```json ... ```
+  const fenceMatches = rawText.matchAll(/```(?:json)?\s*([\s\S]*?)```/gi);
+  for (const m of fenceMatches) {
+    const inner = m[1].trim();
+    const res = tryParseArray(inner);
+    if (res) return res;
+  }
+
+  // 2. Quét từng mảng JSON cân bằng ngoặc [...] để tránh bị dính trích dẫn [1], [2] từ Google Search
+  let inString = false;
+  let escapeNext = false;
+  let depth = 0;
+  let startIdx = -1;
+
+  for (let i = 0; i < rawText.length; i++) {
+    const ch = rawText[i];
+    if (escapeNext) {
+      escapeNext = false;
+      continue;
+    }
+    if (ch === '\\' && inString) {
+      escapeNext = true;
+      continue;
+    }
+    if (ch === '"') {
+      inString = !inString;
+      continue;
+    }
+    if (inString) continue;
+
+    if (ch === '[') {
+      if (depth === 0) startIdx = i;
+      depth++;
+    } else if (ch === ']') {
+      if (depth > 0) {
+        depth--;
+        if (depth === 0 && startIdx !== -1) {
+          const slice = rawText.slice(startIdx, i + 1);
+          const res = tryParseArray(slice);
+          if (res) return res;
+          startIdx = -1;
+        }
+      }
+    }
+  }
+
+  return null;
+}
+
 async function callGeminiAI(prompt: string, useSearchGrounding: boolean = false): Promise<GeminiCallResult> {
   const startTime = Date.now();
   const apiKey = process.env.AI_KEY;
@@ -228,12 +292,13 @@ async function callGeminiAI(prompt: string, useSearchGrounding: boolean = false)
 
   const fallbackModels = ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-flash-latest'];
   let lastData: any = null;
+  let lastRawText = '';
+  let parsedSuggestions: any[] | null = null;
   let succeededModel: string | undefined;
 
   for (const model of fallbackModels) {
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
     const maxAttempts = 2;
-    let modelSuccess = false;
 
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       try {
@@ -255,9 +320,23 @@ async function callGeminiAI(prompt: string, useSearchGrounding: boolean = false)
           break;
         }
 
-        lastData = await response.json();
-        succeededModel = model;
-        modelSuccess = true;
+        const data: any = await response.json();
+        const parts = data?.candidates?.[0]?.content?.parts;
+        const combinedText = Array.isArray(parts)
+          ? parts.map((p: any) => p?.text || '').filter(Boolean).join('\n')
+          : '';
+
+        lastData = data;
+        lastRawText = combinedText;
+
+        const extracted = extractSuggestionsFromText(combinedText);
+        if (extracted) {
+          parsedSuggestions = extracted;
+          succeededModel = model;
+          break;
+        }
+
+        console.error(`[AI] Gemini ${model} returned non-JSON or empty suggestions, raw length=${combinedText.length}`);
         break;
       } catch (fetchError) {
         console.error(`[AI] Call to Gemini ${model} failed, attempt ${attempt}/${maxAttempts}:`, fetchError);
@@ -268,24 +347,13 @@ async function callGeminiAI(prompt: string, useSearchGrounding: boolean = false)
       }
     }
 
-    if (modelSuccess && lastData) {
+    if (parsedSuggestions) {
       break;
     }
   }
 
-  const rawText = lastData?.candidates?.[0]?.content?.parts?.[0]?.text;
-  if (!rawText) {
-    return {
-      suggestions: null,
-      usageMetadata: { promptTokenCount: 0, candidatesTokenCount: 0, totalTokenCount: 0 },
-      latencyMs: Date.now() - startTime,
-      isFormatValid: false,
-      modelName: succeededModel,
-    };
-  }
-
   const promptTokens = lastData?.usageMetadata?.promptTokenCount ?? Math.round(prompt.length / 3.5);
-  const completionTokens = lastData?.usageMetadata?.candidatesTokenCount ?? Math.round(rawText.length / 3.5);
+  const completionTokens = lastData?.usageMetadata?.candidatesTokenCount ?? Math.round(lastRawText.length / 3.5);
   const totalTokens = lastData?.usageMetadata?.totalTokenCount ?? (promptTokens + completionTokens);
 
   const usageMetadata = {
@@ -294,30 +362,11 @@ async function callGeminiAI(prompt: string, useSearchGrounding: boolean = false)
     totalTokenCount: totalTokens,
   };
 
-  const cleaned = rawText
-    .replace(/```json\s*/gi, '')
-    .replace(/```\s*/gi, '')
-    .trim();
-
-  let parsed: any = null;
-  let isFormatValid = false;
-  try {
-    const jsonMatch = cleaned.match(/\[[\s\S]*\]/);
-    if (jsonMatch) {
-      parsed = JSON.parse(jsonMatch[0]);
-      if (Array.isArray(parsed) && parsed.length > 0 && parsed[0]?.dishName) {
-        isFormatValid = true;
-      }
-    }
-  } catch {
-    isFormatValid = false;
-  }
-
   return {
-    suggestions: isFormatValid ? parsed : null,
+    suggestions: parsedSuggestions,
     usageMetadata,
     latencyMs: Date.now() - startTime,
-    isFormatValid,
+    isFormatValid: Boolean(parsedSuggestions),
     modelName: succeededModel,
   };
 }

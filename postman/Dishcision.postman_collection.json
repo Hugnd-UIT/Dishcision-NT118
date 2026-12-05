@@ -48,7 +48,7 @@
     },
     {
       "key": "userId",
-      "value": "1",
+      "value": "20",
       "type": "string"
     },
     {
@@ -63,12 +63,12 @@
     },
     {
       "key": "postId",
-      "value": "1",
+      "value": "17",
       "type": "string"
     },
     {
       "key": "commentId",
-      "value": "1",
+      "value": "19",
       "type": "string"
     },
     {
@@ -78,7 +78,7 @@
     },
     {
       "key": "storeId",
-      "value": "1",
+      "value": "2",
       "type": "string"
     },
     {
@@ -98,12 +98,12 @@
     },
     {
       "key": "reportId",
-      "value": "1",
+      "value": "3",
       "type": "string"
     },
     {
       "key": "aiRequestId",
-      "value": "1",
+      "value": "66",
       "type": "string"
     },
     {
@@ -235,7 +235,68 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"credential\": \"user@example.com\",\n  \"password\": \"Password@123\",\n  \"deviceName\": \"Postman Client\"\n}",
+              "raw": "{\n  \"credential\": \"tester@dishcision.com\",\n  \"password\": \"Password@123\",\n  \"deviceName\": \"Postman Client\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code >= 200 && pm.response.code < 300) {",
+                  "  try {",
+                  "    const json = pm.response.json();",
+                  "    const setVar = (k, v) => {",
+                  "      if (v === undefined || v === null || v === '') return;",
+                  "      const s = String(v);",
+                  "      pm.collectionVariables.set(k, s);",
+                  "      if (pm.environment && pm.environment.name) pm.environment.set(k, s);",
+                  "    };",
+                  "    const tok = json?.data?.accessToken || json?.accessToken || json?.token;",
+                  "    if (tok) setVar('token', tok);",
+                  "    if (json?.data?.refreshToken) setVar('refreshToken', json.data.refreshToken);",
+                  "    if (json?.data?.user?.userId) setVar('userId', json.data.user.userId);",
+                  "    if (json?.data?.tempToken) setVar('tempToken', json.data.tempToken);",
+                  "  } catch (e) {}",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Login Admin",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "login"
+              ]
+            },
+            "description": "Đăng nhập tài khoản quản trị viên mặc định để sử dụng các API trong mục Admin.",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"credential\": \"hung@dishcision.com\",\n  \"password\": \"Hung@123456\",\n  \"deviceName\": \"Postman Admin Client\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -1276,6 +1337,42 @@
             },
             "description": "Lấy bài viết công khai (hoặc bạn bè được phép xem) của một user."
           }
+        },
+        {
+          "name": "Register Merchant",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/users/register-merchant",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "users",
+                "register-merchant"
+              ]
+            },
+            "description": "Nâng cấp tài khoản hiện tại thành tài khoản Chủ quán ăn RestaurantAccount."
+          }
+        },
+        {
+          "name": "Request Verification",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/users/request-verification",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "users",
+                "request-verification"
+              ]
+            },
+            "description": "Gửi yêu cầu xét duyệt tích xanh xác thực cho tài khoản hiện tại."
+          }
         }
       ]
     },
@@ -2189,6 +2286,32 @@
               }
             }
           }
+        },
+        {
+          "name": "Set Chat Typing Status",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/chats/:recipientId/typing",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "chats",
+                ":recipientId",
+                "typing"
+              ],
+              "variable": [
+                {
+                  "key": "recipientId",
+                  "value": "{{recipientId}}",
+                  "description": "ID người nhận"
+                }
+              ]
+            },
+            "description": "Cập nhật trạng thái đang nhập tin nhắn tới người nhận."
+          }
         }
       ]
     },
@@ -2254,6 +2377,24 @@
                 }
               }
             }
+          }
+        },
+        {
+          "name": "Get Story Music Tracks",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/stories/music",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "stories",
+                "music"
+              ]
+            },
+            "description": "Lấy danh sách các bài nhạc nền có sẵn để gắn vào Story."
           }
         },
         {
@@ -2787,10 +2928,10 @@
                 "food-decide"
               ]
             },
-            "description": "Gửi yêu cầu gợi ý 3 món ăn phù hợp từ AI, lưu lịch sử và tự lưu `{{aiRequestId}}`.",
+            "description": "Gửi yêu cầu gợi ý 3 quán ăn thật và món ăn phù hợp từ AI kết hợp GPS, OpenStreetMap và Google Search Grounding.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"mood\": \"Vui vẻ, muốn ăn nóng hổi\",\n  \"budget\": \"100000\",\n  \"companions\": 2,\n  \"craving\": \"lẩu hoặc nướng\"\n}",
+              "raw": "{\n  \"mood\": \"Đói bụng, muốn ăn nóng hổi\",\n  \"budget\": \"70000 VND\",\n  \"companions\": 2,\n  \"craving\": \"bún chả\",\n  \"foodPreference\": \"bún chả\",\n  \"userLat\": 10.87,\n  \"userLng\": 106.803,\n  \"maxDistanceKm\": 5\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -3908,6 +4049,240 @@
               ]
             },
             "description": "Xem nhật ký thao tác quản trị."
+          }
+        },
+        {
+          "name": "Admin: Dashboard Stats",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/admin/dashboard-stats",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "admin",
+                "dashboard-stats"
+              ]
+            },
+            "description": "Lấy số liệu thống kê tổng quan cho trang chủ bảng điều khiển quản trị."
+          }
+        },
+        {
+          "name": "Admin: Active Accounts",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/admin/active-accounts",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "admin",
+                "active-accounts"
+              ]
+            },
+            "description": "Lấy danh sách tài khoản đang hoạt động trên hệ thống."
+          }
+        },
+        {
+          "name": "Admin: Create User",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/admin/users",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "admin",
+                "users"
+              ]
+            },
+            "description": "Tạo tài khoản người dùng mới từ bảng điều khiển Admin.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"fullName\": \"Nguoi Dung Moi\",\n  \"username\": \"new_user_demo\",\n  \"email\": \"new_user_demo@dishcision.com\",\n  \"password\": \"Password@123\",\n  \"role\": \"User\",\n  \"city\": \"TP. Hồ Chí Minh\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Admin: Update User",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/admin/users/:userId",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "admin",
+                "users",
+                ":userId"
+              ],
+              "variable": [
+                {
+                  "key": "userId",
+                  "value": "{{targetUserId}}",
+                  "description": "ID người dùng"
+                }
+              ]
+            },
+            "description": "Cập nhật thông tin tài khoản người dùng theo userId.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"fullName\": \"Minh Khôi Updated\",\n  \"role\": \"User\",\n  \"city\": \"TP. Hồ Chí Minh\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Admin: Delete User",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/admin/users/:userId",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "admin",
+                "users",
+                ":userId"
+              ],
+              "variable": [
+                {
+                  "key": "userId",
+                  "value": "{{targetUserId}}",
+                  "description": "ID người dùng"
+                }
+              ]
+            },
+            "description": "Xóa tài khoản người dùng khỏi hệ thống theo userId."
+          }
+        },
+        {
+          "name": "Admin: Verify Merchant Account",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/admin/users/:userId/verify",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "admin",
+                "users",
+                ":userId",
+                "verify"
+              ],
+              "variable": [
+                {
+                  "key": "userId",
+                  "value": "{{targetUserId}}",
+                  "description": "ID chủ quán"
+                }
+              ]
+            },
+            "description": "Duyệt hoặc từ chối yêu cầu cấp tích xanh xác thực cho chủ quán.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"approved\": true,\n  \"reason\": \"Đáp ứng đầy đủ tiêu chuẩn quán ăn\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Admin: List Support Tickets",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/admin/support-tickets",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "admin",
+                "support-tickets"
+              ]
+            },
+            "description": "Lấy danh sách toàn bộ yêu cầu hỗ trợ từ người dùng."
+          }
+        },
+        {
+          "name": "Admin: Reply Support Ticket",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/admin/support-tickets/:ticketId/reply",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "admin",
+                "support-tickets",
+                ":ticketId",
+                "reply"
+              ],
+              "variable": [
+                {
+                  "key": "ticketId",
+                  "value": "{{ticketId}}",
+                  "description": "ID yêu cầu hỗ trợ"
+                }
+              ]
+            },
+            "description": "Phản hồi và cập nhật trạng thái cho yêu cầu hỗ trợ.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"replyMessage\": \"Đội ngũ kỹ thuật đã kiểm tra và hỗ trợ xử lý yêu cầu của bạn.\",\n  \"status\": \"Đã giải quyết\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
           }
         }
       ]
