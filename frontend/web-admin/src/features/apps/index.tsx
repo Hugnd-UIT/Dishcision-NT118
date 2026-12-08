@@ -53,7 +53,10 @@ const methodStyles: Record<string, string> = {
   DELETE: 'bg-rose-500/15 text-rose-600 dark:text-rose-400 border-rose-500/30',
 }
 
-const BASE_URL = 'https://dishcision.duckdns.org/api/v1'
+const BASE_URL =
+  typeof window !== 'undefined'
+    ? `${window.location.origin}/api/v1`
+    : 'https://dishcision.duckdns.org/api/v1'
 
 export function Apps() {
   const [searchTerm, setSearchTerm] = useState('')
@@ -103,7 +106,9 @@ export function Apps() {
       ? endpoint.path
       : `/${endpoint.path}`
     return fullPath.startsWith('/health')
-      ? 'https://dishcision.duckdns.org/health'
+      ? typeof window !== 'undefined'
+        ? `${window.location.origin}/health`
+        : 'https://dishcision.duckdns.org/health'
       : `${BASE_URL}${fullPath}`
   }
 
